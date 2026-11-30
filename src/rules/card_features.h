@@ -66,10 +66,21 @@ bool containsPhrase(const std::string& text, const char* phrase);
 /// trigger condition ("when you draw your second card", "if you drew") is not
 /// counted. deck_breakdown keeps the older reading (false) so its roles and
 /// chances do not move.
+/// With `skip_draw_triggers` (the profile reading) a draw by someone else is
+/// split off: `opponent` ("its controller draws 2", "an opponent draws 1") and
+/// `symmetric` ("each player ... draws 4", "a player ... they draw 1");
+/// `blind` / `from_look` are then the player's own. Without it every draw is
+/// counted in `blind` / `from_look` as before.
 struct DrawScan {
     int blind = 0;
     int from_look = 0;
+    int opponent = 0;
+    int symmetric = 0;
 };
+
+enum class DrawSubject { Self, Opponent, Symmetric };
+/// Who takes the cards of the "draw" verb starting at `at` in `text`.
+DrawSubject drawSubject(const std::string& text, size_t at);
 DrawScan scanDraws(const std::string& text, bool skip_draw_triggers);
 
 /// What a printed draw, Predict, recycle, or tutor contributes once it is seen.
@@ -108,8 +119,10 @@ struct CardEffectProfile {
     // ── Card draw, dig, tutor, recursion ──────────────────────────────────
     int cards_drawn = 0;          // blind draws ("draw 2")
     int cards_drawn_from_look = 0;// "draw it" / "draw one of them"
-    int dig = 0;                  // extra cards seen (looks, Predict, recycle), capped at 40
-    bool draw = false;
+    int cards_drawn_opponent = 0; // cards an opponent draws ("its controller draws 2")
+    int cards_drawn_symmetric = 0;// cards every player draws ("each player ... draws 4")
+    int dig = 0;                  // cards seen beyond those drawn (looks, Predict, recycle), capped at 40
+    bool draw = false;            // the player itself draws
     bool repeatable_draw = false; // the draw is on a permanent and is not a one-shot play / death trigger
     bool tutor = false;           // searches or looks through the deck for a card
     bool predict = false;

@@ -720,14 +720,21 @@ std::vector<std::string> discoverListRoots() {
         if (parent.empty() || parent == cur) break;
         cur = parent;
     }
+    // RIFTBOUND_ROOT=. names the working directory a second time; compare
+    // the canonical paths so one directory is one root.
     std::vector<std::string> roots;
+    std::vector<std::string> seen;
     for (const std::filesystem::path& base : bases) {
         for (const char* rel : {"internal/deck-catalogue", "internal/tournament-data"}) {
             const std::filesystem::path dir = base / rel;
             std::error_code err;
             if (!std::filesystem::is_directory(dir, err)) continue;
-            const std::string s = dir.string();
-            if (std::find(roots.begin(), roots.end(), s) == roots.end()) roots.push_back(s);
+            std::error_code canon_err;
+            std::filesystem::path canon = std::filesystem::weakly_canonical(dir, canon_err);
+            const std::string key = canon_err ? dir.lexically_normal().string() : canon.string();
+            if (std::find(seen.begin(), seen.end(), key) != seen.end()) continue;
+            seen.push_back(key);
+            roots.push_back(dir.string());
         }
     }
     return roots;

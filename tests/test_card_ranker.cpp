@@ -8,12 +8,14 @@
 #include "core/card_db.h"
 #include "rules/card_features.h"
 #include "rules/card_ranker.h"
+#include "rules/deck_builder.h"
 #include "rules/deck_model.h"
 #include "rules/deck_validator.h"
 #include "rules/random_deck.h"
 
 #include <algorithm>
 #include <atomic>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -246,7 +248,7 @@ TEST_F(CardRankerTest, DrawFreePlayAndDiscountStaplesBeatVanillaOfTheSameBand) {
     // Repeatable draw is worth 1.7x the same one-shot draw.
     const auto once = ranker.scoreCard(synthetic(CardType::Unit, 3, "When you play me, draw 1.", 3));
     EXPECT_NEAR(draw.draw_value, 1.7 * once.draw_value, 1e-9);
-    EXPECT_NEAR(once.draw_value, 2.4 * (1.0 + 0.25), 1e-9);  // a card drawn + a card seen
+    EXPECT_NEAR(once.draw_value, 2.4 * 1.0, 1e-9);  // the card drawn, not also a card "seen"
 
     // Over the real pool: in each (type, band) with both, cards carrying draw,
     // free plays or discounts average a higher E than cards with no feature.
@@ -596,6 +598,127 @@ TEST_F(CardRankerTest, IsLegalSwapRejectsBannedTokenAndOverLimitCards) {
             !g_db.get(id).unlimited_copies) { absent = id; break; }
     ASSERT_NE(absent, kInvalidId);
     EXPECT_FALSE(model.isLegalSwap(deck, counts, deck.legend, absent, out, kRadiance));
+}
+
+
+// ─── Review fixes (PR #49) ──────────────────────────────────────────────────
+
+TEST_F(CardRankerTest, DigCountsOnlyCardsSeenBeyondTheDraw) {
+    const CardEffectProfile progress = CardRanker(g_db).profile(named("Progress Day"));  // "Draw 4."
+    EXPECT_EQ(progress.cards_drawn, 4);
+    EXPECT_EQ(progress.dig, 0);
+    const auto s = CardRanker(g_db).scoreCard(named("Progress Day"));
+    EXPECT_NEAR(s.draw_value, 2.4 * 4.0, 1e-9) << "draw_per_card only, no dig_per_card on top";
+
+    // A look keeps the cards it shows beyond the one drawn.
+    const auto look = extractCardEffectProfile(synthetic(
+        CardType::Spell, 2, "Look at the top 3 cards of your Main Deck. Draw one of them. Recycle the rest."));
+    EXPECT_EQ(look.cards_drawn_from_look, 1);
+    EXPECT_EQ(look.dig, 2);
+    // Predict 2, then draw 1: two cards seen besides the draw.
+    const auto bloom = extractCardEffectProfile(named("Scryer's Bloom"));
+    EXPECT_EQ(bloom.cards_drawn, 1);
+    EXPECT_EQ(bloom.dig, 2);
+}
+
+TEST_F(CardRankerTest, SelfSacrificeDrawIsNotRepeatable) {
+    const CardEffectProfile bloom = extractCardEffectProfile(named("Scryer's Bloom"));  // "Kill this, [1], [E]: ..."
+    EXPECT_TRUE(bloom.draw);
+    EXPECT_FALSE(bloom.repeatable_draw);
+    for (const char* cost : {"Kill this", "Kill me", "Banish this", "Banish me", "Recycle this", "Recycle me"}) {
+        const auto p = extractCardEffectProfile(
+            synthetic(CardType::Gear, 1, std::string(cost) + ", [E]: Draw 1."));
+        EXPECT_TRUE(p.draw) << cost;
+        EXPECT_FALSE(p.repeatable_draw) << cost;
+    }
+    EXPECT_TRUE(extractCardEffectProfile(synthetic(CardType::Gear, 1, "[1], [E]: Draw 1.")).repeatable_draw);
+    const auto ranked = CardRanker(g_db).rank(kInvalidId, Playrates{});
+    ASSERT_FALSE(ranked.empty());
+    EXPECT_NE(ranked.front().name, "Scryer's Bloom");
+}
+
+TEST_F(CardRankerTest, SelfDiscountIsNotRamp) {
+    const CardEffectProfile concentrate = extractCardEffectProfile(named("Concentrate"));
+    EXPECT_DOUBLE_EQ(concentrate.self_discount, 4.0);
+    EXPECT_FALSE(concentrate.ramp);
+    EXPECT_EQ(CardRanker(g_db).scoreCard(named("Concentrate")).discount_value, 0.0);
+    // Find Your Center also channels a rune: that line is ramp, its discount is not.
+    const CardEffectProfile center = extractCardEffectProfile(named("Find Your Center"));
+    EXPECT_DOUBLE_EQ(center.self_discount, 2.0);
+    EXPECT_TRUE(center.ramp);
+    const auto plain = extractCardEffectProfile(
+        synthetic(CardType::Spell, 3, "This costs [2] less if you control a gear.\nDraw 1."));
+    EXPECT_FALSE(plain.ramp);
+    // A discount on other cards is still ramp.
+    EXPECT_TRUE(extractCardEffectProfile(synthetic(CardType::Unit, 3, "Your spells cost [1] less.", 2)).ramp);
+}
+
+TEST_F(CardRankerTest, OpponentAndSymmetricDrawsAreNotOwnDraws) {
+    const CardEffectProfile detonate = extractCardEffectProfile(named("Detonate"));  // "Its controller draws 2."
+    EXPECT_EQ(detonate.cards_drawn, 0);
+    EXPECT_EQ(detonate.cards_drawn_opponent, 2);
+    EXPECT_FALSE(detonate.draw);
+    EXPECT_TRUE(detonate.removal);
+
+    const CardEffectProfile invert = extractCardEffectProfile(named("Invert Timelines"));  // "Each player ..., then draws 4."
+    EXPECT_EQ(invert.cards_drawn, 0);
+    EXPECT_EQ(invert.cards_drawn_symmetric, 4);
+    EXPECT_FALSE(invert.draw);
+
+    const CardEffectProfile otterpus = extractCardEffectProfile(named("Otterpus"));  // "If a player ..., they draw 1 instead."
+    EXPECT_EQ(otterpus.cards_drawn, 0);
+    EXPECT_EQ(otterpus.cards_drawn_symmetric, 1);
+    EXPECT_FALSE(otterpus.repeatable_draw);
+
+    // Imperatives stay the player's own, even after an opponent's trigger.
+    const auto own = extractCardEffectProfile(
+        synthetic(CardType::Unit, 3, "When an opponent plays a spell, draw 1.", 2));
+    EXPECT_EQ(own.cards_drawn, 1);
+    EXPECT_EQ(own.cards_drawn_opponent, 0);
+    const auto opp = extractCardEffectProfile(synthetic(CardType::Spell, 1, "An opponent draws 1."));
+    EXPECT_EQ(opp.cards_drawn, 0);
+    EXPECT_EQ(opp.cards_drawn_opponent, 1);
+
+    // Scored: Detonate's draw costs, Invert Timelines' wheel is worth little.
+    const CardRanker ranker(g_db);
+    EXPECT_LT(ranker.scoreCard(named("Detonate")).draw_value, 0.0);
+    EXPECT_NEAR(ranker.scoreCard(named("Invert Timelines")).draw_value, 2.4 * 0.2 * 4, 1e-9);
+    // deck_breakdown's reading still counts every printed draw.
+    EXPECT_EQ(card_text::scanDraws("kill a gear. its controller draws 2.", false).blind, 2);
+}
+
+TEST_F(CardRankerTest, RiftboundRootDotDoesNotDoubleCountLists) {
+    namespace fs = std::filesystem;
+    const fs::path tmp = fs::temp_directory_path() / "riftbound-card-ranker-root";
+    fs::remove_all(tmp);
+    fs::create_directories(tmp / "internal" / "tournament-data" / "event");
+    for (const char* file : {"one.txt", "two.txt"}) {
+        std::ofstream out(tmp / "internal" / "tournament-data" / "event" / file);
+        out << "Legend:\n1 Deceiver\n\nChampion:\n1 LeBlanc, Fragmented\n\nMainDeck:\n3 Soaring Scout\n";
+    }
+    const fs::path saved_cwd = fs::current_path();
+    const char* saved_root_c = std::getenv("RIFTBOUND_ROOT");
+    const std::string saved_root = saved_root_c ? saved_root_c : "";
+    fs::current_path(tmp);
+    setenv("RIFTBOUND_ROOT", ".", 1);
+    const std::vector<std::string> roots = discoverDeckListRoots();
+    std::set<std::string> canon;
+    for (const auto& r : roots) canon.insert(fs::weakly_canonical(r).string());
+    EXPECT_EQ(canon.size(), roots.size()) << "each directory once";
+    const Playrates rates = computePlayrates(g_db, kInvalidId, roots);
+    EXPECT_EQ(rates.lists, 2);
+    // The same root named twice, relatively and absolutely, and a root inside
+    // another: still two lists.
+    const std::string abs_root = (tmp / "internal" / "tournament-data").string();
+    const Playrates twice = computePlayrates(
+        g_db, kInvalidId, {"internal/tournament-data", "./internal/tournament-data", abs_root,
+                           (tmp / "internal" / "tournament-data" / "event").string()});
+    EXPECT_EQ(twice.lists, 2);
+    EXPECT_DOUBLE_EQ(twice.of("Soaring Scout"), 1.0);
+    fs::current_path(saved_cwd);
+    if (saved_root_c) setenv("RIFTBOUND_ROOT", saved_root.c_str(), 1);
+    else unsetenv("RIFTBOUND_ROOT");
+    fs::remove_all(tmp);
 }
 
 }  // namespace riftbound::test::card_ranker

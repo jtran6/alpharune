@@ -1,5 +1,5 @@
 {
-  "_doc": "Card value-efficiency weights for `riftbound --rank-cards` (src/rules/card_ranker.h). The same values are compiled in (defaultCardValueWeights); tests/test_card_ranker.cpp fails if the two drift. C_eff = max(min, energy*E + power*P + tempo_penalty - self_discount_realization*self_discount). V = card_draw.weight*Draw*(repeatable_multiplier if the draw repeats) + free_cards.weight*Free + cost_discounts.weight*Discount + baseline.weight*Baseline. E = (V/C_eff) / mean over (CardType, energy band). Sleeper = E*(1-playrate)^exponent below playrate_threshold.",
+  "_doc": "Card value-efficiency weights for `riftbound --rank-cards` (src/rules/card_ranker.h). The same values are compiled in (defaultCardValueWeights); tests/test_card_ranker.cpp fails if the two drift. C_eff = max(min, energy*E + power*P + tempo_penalty - self_discount_realization*self_discount). V = card_draw.weight*Draw (own draws; symmetric_per_card / opponent_per_card for cards every player or the opponent draws)*(repeatable_multiplier if the draw repeats) + free_cards.weight*Free + cost_discounts.weight*Discount + baseline.weight*Baseline. E = (V/C_eff) / mean over (CardType, energy band). Sleeper = E*(1-playrate)^exponent below playrate_threshold.",
   "legality_date": 20261123,
   "effective_cost": {
     "energy": 1.0,
@@ -18,7 +18,9 @@
     "tutor": 0.8,
     "predict": 0.3,
     "recycle": 0.15,
-    "recursion": 0.8
+    "recursion": 0.8,
+    "symmetric_per_card": 0.2,
+    "opponent_per_card": -0.3
   },
   "free_cards": {
     "weight": 2.6,

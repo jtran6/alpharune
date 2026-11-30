@@ -7,7 +7,8 @@
 /// default 20261123, and not a token card):
 ///
 ///   C_eff(c) = max(min_cost, 1.0 * energy + 1.6 * power + tempo_penalty - self_discount)
-///   V(c)     = 2.4 * Draw(c) * (1.7 when the draw repeats)
+///   V(c)     = 2.4 * Draw(c) * (1.7 when the draw repeats)   (own draws; a card
+///              every player or the opponent draws is weighted 0.2 / -0.3)
 ///            + 2.6 * FreeCards(c)          (free plays, cost cheats, tokens)
 ///            + 2.2 * Discounts(c)          (other cards' cost reductions, ramp)
 ///            + 1.0 * Baseline(c)           (stats, tempo keywords, interaction)
@@ -61,6 +62,8 @@ struct CardValueWeights {
     double predict = 0.3;
     double recycle = 0.15;
     double recursion = 0.8;
+    double symmetric_per_card = 0.2;   // every player draws (a wheel): mostly card quality
+    double opponent_per_card = -0.3;   // the opponent draws: a cost, not a gain
 
     // Free card generation / cost cheats.
     double w_free = 2.6;

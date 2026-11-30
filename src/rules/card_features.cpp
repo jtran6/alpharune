@@ -130,6 +130,68 @@ static bool drawIsTrigger(const std::string& text, size_t at) {
            hasWord(before, "after") || hasWord(before, "time");
 }
 
+/// Who takes the cards of the draw verb at `at`. The words of its clause right
+/// before the verb name the drawer ("its controller draws 2", "they draw 1");
+/// a clause that only continues the sentence ("..., then draws 4") takes the
+/// sentence's subject ("Each player discards their hand, then draws 4"). An
+/// imperative ("draw 1", "When an opponent plays a spell, draw 1") is you.
+DrawSubject drawSubject(const std::string& text, size_t at) {
+    auto clauseStart = [&](size_t from) {
+        while (from > 0) {
+            const char c = text[from - 1];
+            if (c == ',' || c == '.' || c == '\n' || c == ':' || c == ';') break;
+            --from;
+        }
+        return from;
+    };
+    auto sentenceStart = [&](size_t from) {
+        while (from > 0 && text[from - 1] != '.' && text[from - 1] != '\n') --from;
+        return from;
+    };
+    auto trimmed = [](std::string s) {
+        const size_t a = s.find_first_not_of(" \t");
+        const size_t b = s.find_last_not_of(" \t");
+        return a == std::string::npos ? std::string{} : s.substr(a, b - a + 1);
+    };
+    const size_t c = clauseStart(at);
+    std::string clause = trimmed(text.substr(c, at - c));
+    bool continuation = false;
+    for (const char* lead : {"then", "and", "and then", "also"}) {
+        if (clause == lead) {
+            clause.clear();
+            continuation = true;
+        }
+    }
+    const size_t s0 = sentenceStart(at);
+    const std::string sentence = text.substr(s0, at - s0);
+    std::string subject = clause;
+    if (clause.empty()) {
+        if (!continuation) return DrawSubject::Self;
+        const size_t first_end = sentence.find_first_of(",;:");
+        subject = sentence.substr(0, first_end);
+    }
+    auto has = [&](const std::string& hay, const char* needle) {
+        return hay.find(needle) != std::string::npos;
+    };
+    auto symmetric = [&](const std::string& hay) {
+        return has(hay, "each player") || has(hay, "all players") || has(hay, "a player") ||
+               has(hay, "every player") || has(hay, "players ");
+    };
+    auto opponent = [&](const std::string& hay) {
+        return has(hay, "opponent") || has(hay, "its controller") ||
+               has(hay, "their controller") || has(hay, "its owner") ||
+               has(hay, "their owner") || has(hay, "that player");
+    };
+    if (symmetric(subject)) return DrawSubject::Symmetric;
+    if (opponent(subject)) return DrawSubject::Opponent;
+    // "they draw 1": whoever the sentence named.
+    if (hasWord(subject, "they") || hasWord(subject, "each") || hasWord(subject, "them")) {
+        if (symmetric(sentence)) return DrawSubject::Symmetric;
+        if (opponent(sentence)) return DrawSubject::Opponent;
+    }
+    return DrawSubject::Self;
+}
+
 DrawScan scanDraws(const std::string& text, bool skip_draw_triggers) {
     DrawScan out;
     for (size_t i = 0; i + 4 <= text.size(); ++i) {
@@ -144,6 +206,8 @@ DrawScan scanDraws(const std::string& text, bool skip_draw_triggers) {
         if (end < text.size() && !boundary(text[end])) continue;
         if (skip_draw_triggers && drawIsTrigger(text, i)) continue;
         const size_t after = end;
+        int blind = 0;
+        int look = 0;
         size_t digits = skipSpace(text, after);
         if (digits + 5 <= text.size() && text.compare(digits, 5, "up to") == 0 &&
             (digits + 5 == text.size() || boundary(text[digits + 5])))
@@ -154,23 +218,31 @@ DrawScan scanDraws(const std::string& text, bool skip_draw_triggers) {
                 value = value * 10 + (text[digits] - '0');
                 ++digits;
             }
-            out.blind += std::max(value, 1);
-            continue;
-        }
-        if (nextWordIs(text, after, "it") || nextWordIs(text, after, "any") ||
-            nextWordIs(text, after, "them") || nextWordIs(text, after, "those")) {
-            out.from_look += 1;
-            continue;
-        }
-        // "draw a card" / "draw one" is one card. "draw one of them" takes from a look.
-        if (nextWordIs(text, after, "a") || nextWordIs(text, after, "an") || nextWordIs(text, after, "one")) {
+            blind = std::max(value, 1);
+        } else if (nextWordIs(text, after, "it") || nextWordIs(text, after, "any") ||
+                   nextWordIs(text, after, "them") || nextWordIs(text, after, "those")) {
+            look = 1;
+        } else if (nextWordIs(text, after, "a") || nextWordIs(text, after, "an") ||
+                   nextWordIs(text, after, "one")) {
+            // "draw a card" / "draw one" is one card. "draw one of them" takes from a look.
             size_t word = skipSpace(text, after);
             while (word < text.size() && !boundary(text[word])) ++word;
-            if (nextWordIs(text, word, "of")) out.from_look += 1;
-            else out.blind += 1;
-            continue;
+            if (nextWordIs(text, word, "of")) look = 1;
+            else blind = 1;
+        } else {
+            blind = 1;
         }
-        out.blind += 1;
+        // deck_breakdown's reading (no skip) counts every draw as the
+        // player's own; the profile reading splits off other drawers.
+        const DrawSubject who = skip_draw_triggers ? drawSubject(text, i) : DrawSubject::Self;
+        if (who == DrawSubject::Opponent) {
+            out.opponent += blind + look;
+        } else if (who == DrawSubject::Symmetric) {
+            out.symmetric += blind + look;
+        } else {
+            out.blind += blind;
+            out.from_look += look;
+        }
     }
     return out;
 }
@@ -417,7 +489,11 @@ bool oneShotLine(const CardDef& card, const std::string& line) {
     return containsPhrase(line, "when you play me") || containsPhrase(line, "when you play this") ||
            containsPhrase(line, "when this is played") || containsPhrase(line, "[deathknell]") ||
            containsPhrase(line, "when i die") || containsPhrase(line, "when this dies") ||
-           containsPhrase(line, "as you play me");
+           containsPhrase(line, "as you play me") ||
+           // A self-sacrifice cost ("Kill this, [1], [E]: ... draw 1") can be paid once.
+           containsPhrase(line, "kill this") || containsPhrase(line, "kill me") ||
+           containsPhrase(line, "banish this") || containsPhrase(line, "banish me") ||
+           containsPhrase(line, "recycle this") || containsPhrase(line, "recycle me");
 }
 
 /// The cost printed in brackets from the first '[' at or after `from`, within
@@ -551,7 +627,6 @@ CardEffectProfile extractCardEffectProfile(const CardDef& card) {
     const std::vector<std::string> lines = splitLines(text);
 
     // Draw, dig, tutor, recursion.
-    const DrawScan draws = scanDraws(text, /*skip_draw_triggers=*/true);
     const DrawScan legacy = scanDraws(text, /*skip_draw_triggers=*/false);
     const Selection sel = readSelection(card);
     // "If you do, draw 2. Otherwise, draw 1." is one draw of 2, not 3: on a
@@ -561,9 +636,11 @@ CardEffectProfile extractCardEffectProfile(const CardDef& card) {
             const DrawScan here = scanDraws(line, true);
             p.cards_drawn += here.blind;
             p.cards_drawn_from_look += here.from_look;
+            p.cards_drawn_opponent += here.opponent;
+            p.cards_drawn_symmetric += here.symmetric;
             continue;
         }
-        int best_blind = 0, best_look = 0;
+        int best_blind = 0, best_look = 0, best_opp = 0, best_sym = 0;
         size_t begin = 0;
         while (begin < line.size()) {
             size_t stop = line.find('.', begin);
@@ -571,13 +648,20 @@ CardEffectProfile extractCardEffectProfile(const CardDef& card) {
             const DrawScan here = scanDraws(line.substr(begin, stop - begin), true);
             best_blind = std::max(best_blind, here.blind);
             best_look = std::max(best_look, here.from_look);
+            best_opp = std::max(best_opp, here.opponent);
+            best_sym = std::max(best_sym, here.symmetric);
             begin = stop + 1;
         }
         p.cards_drawn += best_blind;
         p.cards_drawn_from_look += best_look;
+        p.cards_drawn_opponent += best_opp;
+        p.cards_drawn_symmetric += best_sym;
     }
-    p.draw = draws.blind + draws.from_look > 0;
-    p.dig = std::max(0, sel.dig - (legacy.blind - p.cards_drawn));
+    p.draw = p.cards_drawn + p.cards_drawn_from_look > 0;
+    // readSelection's dig counts every printed draw as a card seen. The
+    // profile keeps only the cards seen beyond the ones drawn (a look, Predict,
+    // a recycle), so a "Draw 4" is not paid for twice.
+    p.dig = std::max(0, sel.dig - legacy.blind - legacy.from_look);
     p.tutor = sel.is_tutor;
     p.predict = sel.is_predict;
     p.recycle = sel.is_recycle;
@@ -609,7 +693,9 @@ CardEffectProfile extractCardEffectProfile(const CardDef& card) {
     // limit ("Energy cost [4] or less", "no more than [3]") is not a discount.
     // Self-discounts on different lines are alternatives ([Level 6] "[2]
     // less", [Level 11] "[4] less instead"), so the largest counts.
-    for (const std::string& line : lines) {
+    std::vector<bool> self_discount_line(lines.size(), false);
+    for (size_t li = 0; li < lines.size(); ++li) {
+        const std::string& line = lines[li];
         if (containsPhrase(line, "this ability")) continue;  // an ability's own cost
         double amount = 0.0;
         for (size_t c = line.find("cost"); c != std::string::npos; c = line.find("cost", c + 4)) {
@@ -633,13 +719,24 @@ CardEffectProfile extractCardEffectProfile(const CardDef& card) {
                           containsPhrase(line, "this costs") || containsPhrase(line, "this spell costs") ||
                           containsPhrase(line, "this card costs");
         if (self) {
+            self_discount_line[li] = true;
             p.self_discount = std::max(p.self_discount, amount);
         } else {
             p.cost_discount += amount;
             if (!containsPhrase(line, "next")) p.repeatable_discount = true;
         }
     }
-    p.ramp = isRamp(text);
+    // A card that only makes itself cheaper is not ramp: its discount is in
+    // self_discount (and C_eff). Read ramp from the other lines.
+    {
+        std::string rest;
+        for (size_t li = 0; li < lines.size(); ++li) {
+            if (self_discount_line[li]) continue;
+            if (!rest.empty()) rest.push_back('\n');
+            rest += lines[li];
+        }
+        p.ramp = isRamp(rest);
+    }
     for (size_t at = text.find("[add]"); at != std::string::npos; at = text.find("[add]", at + 1))
         ++p.adds_resources;
 
@@ -674,7 +771,8 @@ CardEffectProfile extractCardEffectProfile(const CardDef& card) {
 
 // One table of fields, so override, JSON and feature names cannot disagree.
 #define RIFTBOUND_PROFILE_INT_FIELDS(X) \
-    X(cards_drawn) X(cards_drawn_from_look) X(dig) X(tokens) X(adds_resources) X(tempo_keywords)
+    X(cards_drawn) X(cards_drawn_from_look) X(cards_drawn_opponent) \
+    X(cards_drawn_symmetric) X(dig) X(tokens) X(adds_resources) X(tempo_keywords)
 #define RIFTBOUND_PROFILE_DOUBLE_FIELDS(X) X(cost_discount) X(self_discount)
 #define RIFTBOUND_PROFILE_BOOL_FIELDS(X)                                                        \
     X(draw) X(repeatable_draw) X(tutor) X(predict) X(recycle) X(recursion) X(free_play)        \

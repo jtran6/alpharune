@@ -48,6 +48,8 @@ const std::vector<DoubleField>& doubleFields() {
         {"card_draw", "predict", &CardValueWeights::predict},
         {"card_draw", "recycle", &CardValueWeights::recycle},
         {"card_draw", "recursion", &CardValueWeights::recursion},
+        {"card_draw", "symmetric_per_card", &CardValueWeights::symmetric_per_card},
+        {"card_draw", "opponent_per_card", &CardValueWeights::opponent_per_card},
 
         {"free_cards", "weight", &CardValueWeights::w_free},
         {"free_cards", "free_play", &CardValueWeights::free_play},
@@ -226,10 +228,15 @@ Playrates computePlayrates(const CardDB& db, CardDefId legend,
             if (!it->is_regular_file(ferr) || it->path().extension() != ".txt") continue;
             std::error_code size_err;
             if (it->file_size(size_err) > 200000u) continue;
-            files.push_back(it->path());
+            // Canonical, so a root named twice ("." and its absolute path) or
+            // a root inside another counts each file once.
+            std::error_code canon_err;
+            const std::filesystem::path canon = std::filesystem::weakly_canonical(it->path(), canon_err);
+            files.push_back(canon_err ? it->path().lexically_normal() : canon);
         }
     }
     std::sort(files.begin(), files.end());
+    files.erase(std::unique(files.begin(), files.end()), files.end());
 
     Playrates out;
     std::map<std::string, int> lists_with;
@@ -318,7 +325,9 @@ CardScoreBreakdown CardRanker::scoreCard(const CardDef& card) const {
     double draw = w.draw_per_card * p.cards_drawn + w.draw_from_look * p.cards_drawn_from_look +
                   w.dig_per_card * p.dig + (p.tutor ? w.tutor : 0.0) +
                   (p.predict ? w.predict : 0.0) + (p.recycle ? w.recycle : 0.0) +
-                  (p.recursion ? w.recursion : 0.0);
+                  (p.recursion ? w.recursion : 0.0) +
+                  w.symmetric_per_card * p.cards_drawn_symmetric +
+                  w.opponent_per_card * p.cards_drawn_opponent;
     if (p.repeatable_draw) draw *= w.repeatable_draw_multiplier;
     s.draw_value = w.w_draw * draw;
 
