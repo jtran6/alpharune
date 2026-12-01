@@ -11,9 +11,12 @@
 
 #include "open_spiel/spiel.h"
 
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <limits>
@@ -121,6 +124,19 @@ void pruneCheckpoints(const std::string& dir, int keep_last_n) {
     }
 }
 
+/// Adds the run's legality date to a checkpoint's .config.json (written
+/// by TrainerV3::save), so a resumed or evaluated model knows its card pool.
+void recordLegalityDate(const std::string& config_json, int legality_date) {
+    nlohmann::json j;
+    {
+        std::ifstream in(config_json);
+        if (in) j = nlohmann::json::parse(in, nullptr, /*allow_exceptions=*/false);
+    }
+    if (!j.is_object()) j = nlohmann::json::object();
+    j["legality_date"] = legality_date;
+    std::ofstream(config_json) << j.dump(2);
+}
+
 const char* exitTag(int reason) {
     switch (reason) {
         case 0: return "term";
@@ -132,34 +148,48 @@ const char* exitTag(int reason) {
 
 }  // namespace
 
-void validateDeckPools(const ::riftbound::config::DeckPools& pools, int legality_date) {
+int validateDeckPools(const ::riftbound::config::DeckPools& pools, int legality_date) {
     const auto& db = ::riftbound::openspiel::sharedCards().db;
     // Dated validation: reads no global clock and changes none.
-    const int date = legality_date > 0 ? legality_date : legalityDate();
+    const int date = resolveLegalityDate(legality_date);
     const DeckValidator validator(db);
     std::string problems;
-    int bad = 0;
+    int illegal = 0, unloadable = 0;
     auto check = [&](const char* pool, const std::vector<std::string>& paths) {
         for (const auto& path : paths) {
             std::string why;
             try {
                 const DeckSubmission deck = DeckValidator::loadFromDeckList(path, db);
                 const ValidationResult r = validator.validateOn(deck, date);
-                for (const auto& e : r.errors) why += "\n    " + e;
                 if (r.is_legal) continue;
+                // The validator reports a banned card once per copy: list
+                // each distinct error once, in order, with its count.
+                std::vector<std::pair<std::string, int>> errors;
+                for (const auto& e : r.errors) {
+                    auto it = std::find_if(errors.begin(), errors.end(),
+                                           [&](const auto& x) { return x.first == e; });
+                    if (it == errors.end()) errors.emplace_back(e, 1);
+                    else ++it->second;
+                }
+                for (const auto& [e, n] : errors) {
+                    why += "\n    " + e + (n > 1 ? " (x" + std::to_string(n) + ")" : "");
+                }
+                ++illegal;
             } catch (const std::exception& e) {
                 why = std::string("\n    does not load: ") + e.what();
+                ++unloadable;
             }
-            ++bad;
             problems += std::string("\n  ") + pool + " pool: " + path + why;
         }
     };
     check("self", pools.self);
     check("opponent", pools.opponent);
-    if (bad > 0) {
-        throw std::runtime_error("training.deck_pools: " + std::to_string(bad) +
-                                 " illegal deck(s) on " + std::to_string(date) + ":" + problems);
+    if (illegal + unloadable > 0) {
+        throw std::runtime_error("training.deck_pools on " + std::to_string(date) + ": " +
+                                 std::to_string(illegal) + " illegal deck(s), " +
+                                 std::to_string(unloadable) + " that do not load:" + problems);
     }
+    return date;
 }
 
 int runConfigTraining(const ::riftbound::config::Config& cfg) {
@@ -172,12 +202,18 @@ int runConfigTraining(const ::riftbound::config::Config& cfg) {
                                  t.model.kind + ")");
     }
 
+    // The run's legality date, resolved once (0 = today's UTC date): the
+    // pools are validated on it and the weighted prior reads it, so neither
+    // follows the clock past a ban date or 00:00 UTC.
     // Fail before anything is built or written: every pool deck must be legal
-    // on the date the games are played on.
-    validateDeckPools(t.deck_pools);
+    // on it.
+    const int legality_date = validateDeckPools(t.deck_pools, t.legality_date);
+    std::cout << "Legality date: " << legality_date
+              << (t.legality_date == 0 ? " (today, UTC)" : " (training.legality_date)")
+              << "\n";
     std::cout << "Deck pools: " << t.deck_pools.self.size() << " self + "
               << t.deck_pools.opponent.size() << " opponent lists legal on "
-              << legalityDate() << "\n";
+              << legality_date << "\n";
 
     std::filesystem::create_directories(t.checkpoint_dir);
     auto device = parseDevice(t.train_device);
@@ -276,6 +312,7 @@ int runConfigTraining(const ::riftbound::config::Config& cfg) {
         sp_cfg.det = parseDeterminizerMode(t.mcts.det);
         sp_cfg.det_region = t.mcts.det_region;
         sp_cfg.check_worlds = t.mcts.check_worlds;
+        sp_cfg.det_legality_date = legality_date;
 
         if (is_bootstrap) {
             std::cout << "  [bootstrap] iter " << iter << " < " << t.bootstrap_iters
@@ -284,7 +321,8 @@ int runConfigTraining(const ::riftbound::config::Config& cfg) {
         }
         if (iter == t.start_iter) {
             std::cout << "  self-play search: ISMCTS PUCT  world=" << t.mcts.world
-                      << "  det=" << (sp_cfg.world == SelfPlayWorld::Perfect ? "(none)" : t.mcts.det)
+                      << "  det="
+                      << (sp_cfg.world == SelfPlayWorld::Perfect ? "(none)" : t.mcts.det)
                       << "  det_region=" << t.mcts.det_region
                       << "  check_worlds=" << (sp_cfg.check_worlds ? "on" : "off") << "\n";
         }
@@ -384,6 +422,7 @@ int runConfigTraining(const ::riftbound::config::Config& cfg) {
             (iter % t.checkpoint_every_iter == 0 || iter == t.iterations - 1)) {
             const auto path = t.checkpoint_dir + "/iter_" + std::to_string(iter) + ".pt";
             trainer.save(path);
+            recordLegalityDate(path + ".config.json", legality_date);
             std::cout << "  saved " << path << "\n";
             pruneCheckpoints(t.checkpoint_dir, t.keep_last_n);
         }

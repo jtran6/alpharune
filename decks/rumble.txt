@@ -13,7 +13,7 @@ MainDeck:
 3 Production Surge
 3 Temporal Breach
 2 Cleave
-2 Scrapyard Champion
+2 Rumble, Scrapper
 2 Falling Star
 2 Singularity
 2 Ferrous Forerunner

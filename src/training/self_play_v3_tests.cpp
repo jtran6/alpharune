@@ -261,7 +261,8 @@ TEST(DeckPoolValidationTest, AnIllegalPoolDeckFailsFastWithItsNameAndErrors) {
     config::DeckPools pools;
     pools.self = {repoRoot() + "/decks/missfortune.txt"};
     pools.opponent = {repoRoot() + "/decks/khazix.txt"};
-    EXPECT_NO_THROW(training::validateDeckPools(pools, 20261123));
+    EXPECT_EQ(training::validateDeckPools(pools, 20261123), 20261123);   // the date it used
+    EXPECT_EQ(training::validateDeckPools(pools, 0), utcCalendarDate());  // 0: today, UTC
 
     // yasuo_546.txt is the pinned pre-ban coverage list (Stellacorn Herder).
     pools.opponent.push_back(repoRoot() + "/decks/yasuo_546.txt");
@@ -274,7 +275,11 @@ TEST(DeckPoolValidationTest, AnIllegalPoolDeckFailsFastWithItsNameAndErrors) {
         const std::string what = e.what();
         EXPECT_NE(what.find("opponent pool"), std::string::npos) << what;
         EXPECT_NE(what.find("yasuo_546.txt"), std::string::npos) << what;
-        EXPECT_NE(what.find("Stellacorn Herder"), std::string::npos) << what;
+        // One line per distinct error, with its count (3 copies).
+        EXPECT_NE(what.find("Banned card in main deck: Stellacorn Herder (x3)"),
+                  std::string::npos) << what;
+        EXPECT_NE(what.find("on 20261123: 1 illegal deck(s), 0 that do not load"),
+                  std::string::npos) << what;
         EXPECT_EQ(what.find("khazix.txt"), std::string::npos) << what;
     }
     EXPECT_EQ(legalityDate(), before);   // dated validation leaves the clock alone
@@ -285,7 +290,8 @@ TEST(DeckPoolValidationTest, AnIllegalPoolDeckFailsFastWithItsNameAndErrors) {
         ADD_FAILURE() << "a missing self deck was accepted";
     } catch (const std::runtime_error& e) {
         const std::string what = e.what();
-        EXPECT_NE(what.find("2 illegal deck(s)"), std::string::npos) << what;
+        // A deck that does not load is counted apart from illegal ones.
+        EXPECT_NE(what.find("1 illegal deck(s), 1 that do not load"), std::string::npos) << what;
         EXPECT_NE(what.find("self pool"), std::string::npos) << what;
         EXPECT_NE(what.find("does not load"), std::string::npos) << what;
     }
