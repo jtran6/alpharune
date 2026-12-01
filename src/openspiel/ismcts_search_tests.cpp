@@ -503,7 +503,7 @@ public:
 /// Phase 4 follow-up: a live option without a prior on world_0 (the
 /// evaluator gave none, or world_0 does not offer it) used to keep prior 0
 /// and no Dirichlet noise for the whole search. It now gets the small fill
-/// (0.05 / |E| before renormalisation) and takes noise like the rest.
+/// (0.05 / |eligible ∪ offered| before renormalisation) and takes noise like the rest.
 TEST(IsMctsPuctPriorTest, LiveOptionsWithoutAWorld0PriorAreFilledAndNoised) {
     auto game = loadTournamentGame(99);
     ASSERT_NE(game, nullptr);

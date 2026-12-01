@@ -50,9 +50,10 @@ namespace {
 
 constexpr double kTieTolerance = 1e-5;
 
-/// PUCT root: the prior mass, split evenly over the eligible live options,
-/// that an option without an evaluator prior on world_0 gets
-/// (kRootPriorFill / |eligible| each, before renormalisation). Small, so a
+/// PUCT root: the prior mass, split evenly over the root's options
+/// (eligible ∪ offered by world_0), that an option without an evaluator
+/// prior on world_0 gets (kRootPriorFill / |eligible ∪ offered| each, before
+/// renormalisation). Small, so a
 /// trained prior still dominates, and non-zero, so such an option can be
 /// selected and takes Dirichlet noise like the rest.
 constexpr double kRootPriorFill = 0.05;
@@ -208,8 +209,8 @@ void IsMctsSearch::setRootPrior(openspiel::RiftboundState& world,
     }
     const double m = static_cast<double>(raw.size());
     if (sum > 0.0) {
-        // The offered priors sum to 1, each missing option gets
-        // kRootPriorFill / |eligible|, then all are renormalised.
+        // The positive priors sum to 1, each missing option gets
+        // kRootPriorFill / |eligible ∪ offered|, then all are renormalised.
         for (auto& [index, p] : raw) p = p > 0.0 ? p / sum : kRootPriorFill / m;
         const double total = 1.0 + kRootPriorFill * static_cast<double>(missing) / m;
         for (auto& [index, p] : raw) p /= total;
