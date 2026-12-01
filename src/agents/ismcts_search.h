@@ -152,6 +152,10 @@ private:
         std::map<::open_spiel::Action, Child> children;   // ordered: see the .cpp
         std::map<::open_spiel::Action, double> prior;     // PUCT: cached at expansion
         int total_visits = kUnexpanded;
+        /// The value for the player to move here, from the expansion's
+        /// evaluateAndPrior (written whenever the prior is cached; read
+        /// only by Gumbel's completed Q).
+        double value_hat = 0.0;
     };
     static constexpr int kUnexpanded = -1;
 
@@ -165,6 +169,15 @@ private:
     void setRootPrior(openspiel::RiftboundState& world,
                       const std::map<int, ::open_spiel::Action>& offered,
                       const std::vector<int>& eligible);
+    static std::vector<int> eligibleOf(const std::vector<char>& worth, bool any_worth);
+    /// Root selection over this world's `offered` options (live index ->
+    /// this world's action id); returns a live index.
+    int selectRootPuct(const std::map<int, ::open_spiel::Action>& offered);
+    int selectRootUct(const std::map<int, ::open_spiel::Action>& offered);
+    /// One root visit of live option `index` (this world's `action`): apply,
+    /// descend, back up the root player's return.
+    void backUpRoot(openspiel::RiftboundState& world, ::open_spiel::Action action, int index,
+                    ::open_spiel::Player player);
 
     std::mt19937_64 rng_;
     std::shared_ptr<::open_spiel::algorithms::Evaluator> evaluator_;
@@ -176,6 +189,8 @@ private:
     /// PUCT: the prior of a live option outside root_prior_ (one a later
     /// world offers through the unfiltered fallback), before noise.
     double root_prior_fill_ = 0.0;
+    /// world_0's value for the root player (setRootPrior); Gumbel's v_hat.
+    double root_value_hat_ = 0.0;
 };
 
 /// Makes the worlds of a search for one observer: copies of a root position

@@ -145,6 +145,7 @@ SearchSummary IsMctsSearch::step(const WorldMaker& make_world,
     root_.clear();
     root_prior_.clear();
     root_prior_fill_ = 0.0;
+    root_value_hat_ = 0.0;
     SearchSummary out;
     out.searched = true;
     for (int sim = 0; sim < options_.max_simulations; ++sim) {
@@ -186,6 +187,11 @@ void IsMctsSearch::setRootPrior(openspiel::RiftboundState& world,
     // Evaluated on a world (never on the real position): a function of what
     // the root player knows and of the seed.
     const ValueAndPrior vp = evaluateAndPrior(*evaluator_, world);
+    // world_0's value for the root player (read only by Gumbel's v_mix).
+    {
+        const auto seat = static_cast<size_t>(root_player_);
+        root_value_hat_ = seat < vp.value.size() ? vp.value[seat] : 0.0;
+    }
     std::map<::open_spiel::Action, double> by_action;
     for (const auto& [action, p] : vp.prior) by_action[action] += p;
     // Every eligible live option gets an entry: the evaluator's prior when
@@ -283,80 +289,96 @@ void IsMctsSearch::simulateRoot(openspiel::RiftboundState& world,
     if (options_.policy == SelectionPolicy::PUCT) {
         // The root prior: once per search, on the first world that offers a
         // live option (the first world, unless it offered none).
-        if (root_prior_.empty()) {
-            // The live options this search may offer: those worth searching
-            // (all of them when none is), as world_0 judged them.
-            std::vector<int> eligible;
-            for (size_t i = 0; i < live_legal.size(); ++i)
-                if (!any_worth || worth[i]) eligible.push_back(static_cast<int>(i));
-            setRootPrior(world, offered, eligible);
-        }
-        int total = 0;
-        double prior_sum = 0.0;
-        for (const auto& [index, action] : offered) {
-            const auto it = root_.find(index);
-            if (it != root_.end()) total += it->second.visits;
-            const auto p = root_prior_.find(index);
-            prior_sum += p != root_prior_.end() ? p->second : root_prior_fill_;
-        }
-        const double scale = std::sqrt(static_cast<double>(total) + 1.0);
-        const double uniform = 1.0 / static_cast<double>(offered.size());
-        double best = -std::numeric_limits<double>::infinity();
-        std::vector<std::pair<int, double>> values;
-        values.reserve(offered.size());
-        for (const auto& [index, action] : offered) {
-            const auto it = root_.find(index);
-            const int n = it != root_.end() ? it->second.visits : 0;
-            const double q = n > 0 ? it->second.return_sum / n : 0.0;
-            const auto p = root_prior_.find(index);
-            const double prior = prior_sum > 0.0
-                                     ? (p != root_prior_.end() ? p->second : root_prior_fill_) /
-                                           prior_sum
-                                     : uniform;
-            const double v = q + options_.c * prior * scale / (1.0 + n);
-            values.emplace_back(index, v);
-            best = std::max(best, v);
-        }
-        std::vector<int> candidates;
-        for (const auto& [index, v] : values)
-            if (v > best - kTieTolerance) candidates.push_back(index);
-        chosen = pickTie(candidates, rng_);
+        if (root_prior_.empty())
+            setRootPrior(world, offered, eligibleOf(worth, any_worth));
+        chosen = selectRootPuct(offered);
     } else {
-        bool untried = false;
-        for (const auto& [index, action] : offered) {
-            if (root_.find(index) == root_.end()) { untried = true; break; }
-        }
-        if (untried) {
-            std::vector<int> order;
-            for (const auto& [index, action] : offered) order.push_back(index);
-            std::shuffle(order.begin(), order.end(), rng_);
-            for (int index : order) {
-                if (root_.find(index) == root_.end()) { chosen = index; break; }
-            }
-        } else {
-            int total = 0;
-            for (const auto& [index, action] : offered) total += root_[index].visits;
-            std::vector<int> candidates;
-            double best = -std::numeric_limits<double>::infinity();
-            std::vector<std::pair<int, double>> values;
-            for (const auto& [index, action] : offered) {
-                const Child& c = root_[index];
-                const double v = c.return_sum / c.visits +
-                    options_.c * std::sqrt(std::log(static_cast<double>(std::max(total, 1))) /
-                                           c.visits);
-                values.emplace_back(index, v);
-                best = std::max(best, v);
-            }
-            for (const auto& [index, v] : values)
-                if (v > best - kTieTolerance) candidates.push_back(index);
-            std::uniform_int_distribution<size_t> dist(0, candidates.size() - 1);
-            chosen = candidates[candidates.size() == 1 ? 0 : dist(rng_)];
-        }
+        chosen = selectRootUct(offered);
     }
-    root_[chosen].visits++;
-    world.ApplyAction(offered[chosen]);
+    backUpRoot(world, offered.at(chosen), chosen, player);
+}
+
+std::vector<int> IsMctsSearch::eligibleOf(const std::vector<char>& worth, bool any_worth) {
+    // The live options this search may offer: those worth searching (all
+    // of them when none is), as world_0 judged them.
+    std::vector<int> eligible;
+    for (size_t i = 0; i < worth.size(); ++i)
+        if (!any_worth || worth[i]) eligible.push_back(static_cast<int>(i));
+    return eligible;
+}
+
+void IsMctsSearch::backUpRoot(openspiel::RiftboundState& world, ::open_spiel::Action action,
+                              int index, ::open_spiel::Player player) {
+    root_[index].visits++;
+    world.ApplyAction(action);
     const std::vector<double> returns = simulate(world);
-    root_[chosen].return_sum += returns[player];
+    root_[index].return_sum += returns[player];
+}
+
+int IsMctsSearch::selectRootPuct(const std::map<int, ::open_spiel::Action>& offered) {
+    int total = 0;
+    double prior_sum = 0.0;
+    for (const auto& [index, action] : offered) {
+        const auto it = root_.find(index);
+        if (it != root_.end()) total += it->second.visits;
+        const auto p = root_prior_.find(index);
+        prior_sum += p != root_prior_.end() ? p->second : root_prior_fill_;
+    }
+    const double scale = std::sqrt(static_cast<double>(total) + 1.0);
+    const double uniform = 1.0 / static_cast<double>(offered.size());
+    double best = -std::numeric_limits<double>::infinity();
+    std::vector<std::pair<int, double>> values;
+    values.reserve(offered.size());
+    for (const auto& [index, action] : offered) {
+        const auto it = root_.find(index);
+        const int n = it != root_.end() ? it->second.visits : 0;
+        const double q = n > 0 ? it->second.return_sum / n : 0.0;
+        const auto p = root_prior_.find(index);
+        const double prior = prior_sum > 0.0
+                                 ? (p != root_prior_.end() ? p->second : root_prior_fill_) /
+                                       prior_sum
+                                 : uniform;
+        const double v = q + options_.c * prior * scale / (1.0 + n);
+        values.emplace_back(index, v);
+        best = std::max(best, v);
+    }
+    std::vector<int> candidates;
+    for (const auto& [index, v] : values)
+        if (v > best - kTieTolerance) candidates.push_back(index);
+    return pickTie(candidates, rng_);
+}
+
+int IsMctsSearch::selectRootUct(const std::map<int, ::open_spiel::Action>& offered) {
+    bool untried = false;
+    for (const auto& [index, action] : offered) {
+        if (root_.find(index) == root_.end()) { untried = true; break; }
+    }
+    if (untried) {
+        std::vector<int> order;
+        for (const auto& [index, action] : offered) order.push_back(index);
+        std::shuffle(order.begin(), order.end(), rng_);
+        for (int index : order) {
+            if (root_.find(index) == root_.end()) return index;
+        }
+        return -1;   // unreachable: some index is untried
+    }
+    int total = 0;
+    for (const auto& [index, action] : offered) total += root_[index].visits;
+    std::vector<int> candidates;
+    double best = -std::numeric_limits<double>::infinity();
+    std::vector<std::pair<int, double>> values;
+    for (const auto& [index, action] : offered) {
+        const Child& c = root_[index];
+        const double v = c.return_sum / c.visits +
+            options_.c * std::sqrt(std::log(static_cast<double>(std::max(total, 1))) /
+                                   c.visits);
+        values.emplace_back(index, v);
+        best = std::max(best, v);
+    }
+    for (const auto& [index, v] : values)
+        if (v > best - kTieTolerance) candidates.push_back(index);
+    std::uniform_int_distribution<size_t> dist(0, candidates.size() - 1);
+    return candidates[candidates.size() == 1 ? 0 : dist(rng_)];
 }
 
 std::vector<double> IsMctsSearch::simulate(::open_spiel::State& state) {
@@ -366,15 +388,19 @@ std::vector<double> IsMctsSearch::simulate(::open_spiel::State& state) {
     if (auto* rb = dynamic_cast<openspiel::RiftboundState*>(&state))
         legal = actionsWorthSearching(*rb, legal);
     const ::open_spiel::Player player = state.CurrentPlayer();
-    const bool puct = options_.policy == SelectionPolicy::PUCT;
+    // PUCT (and Gumbel) expand with one evaluateAndPrior and cache the
+    // prior; UCT reads the value only.
+    const bool uses_prior = options_.policy != SelectionPolicy::UCT;
     // std::map nodes: a reference stays valid while deeper simulations
     // insert more.
     Node& node = nodes_[keyOf(state)];
     if (node.total_visits == kUnexpanded) {
         node.total_visits = 0;              // stepped out of the tree: expand
-        if (!puct) return evaluator_->Evaluate(state);
+        if (!uses_prior) return evaluator_->Evaluate(state);
         // One evaluation scores the leaf and gives its prior.
         ValueAndPrior vp = evaluateAndPrior(*evaluator_, state);
+        if (static_cast<size_t>(player) < vp.value.size())
+            node.value_hat = vp.value[static_cast<size_t>(player)];
         for (const auto& [action, p] : vp.prior)
             if (std::isfinite(p) && p > 0.0) node.prior[action] += p;
         return std::move(vp.value);
@@ -384,7 +410,7 @@ std::vector<double> IsMctsSearch::simulate(::open_spiel::State& state) {
     if (legal.empty()) return evaluator_->Evaluate(state);
 
     ::open_spiel::Action chosen = ::open_spiel::kInvalidAction;
-    if (puct) {
+    if (uses_prior) {
         chosen = selectPuct(node, legal);
     } else {
         // An action not tried yet, in a shuffled order so the move order does
