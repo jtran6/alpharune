@@ -19,6 +19,32 @@
 ///   A node's prior is read once, when it is expanded, from the same
 ///   evaluator call that scores it (`evaluateAndPrior`).
 ///
+/// * `SelectionPolicy::Gumbel` — Gumbel AlphaZero (Danihelka et al., ICLR
+///   2022; DeepMind mctx), opt-in, for low budgets. At the root, ONCE per
+///   decision on the first world (where PUCT takes its prior): the root
+///   prior over U = E ∪ O (below), logits log(P / k) with k the options of U
+///   sharing a world_0 action id, and one Gumbel g per option of U in
+///   ascending live index from the search RNG (`gumbelFromBits(rng())`, even
+///   when gumbel_scale = 0). The top m by g + logit are the candidates;
+///   simulation k serves the candidate the Sequential-Halving schedule
+///   (`gumbel::consideredVisitSequence(m, sims)`) names: argmax of
+///   g + logit + sigma(q_hat) among candidates with N == schedule[k] that
+///   this world offers (matched against its UNFILTERED legal intents). No
+///   such candidate: the best one still in the halving (N >= schedule[k],
+///   fewest visits first) is reassigned; none at all: the simulation is a
+///   miss (consumed, no visit). Exactly `max_simulations` worlds per decision.
+///   The move is the halving's final action: argmax g + logit + sigma(q_hat)
+///   among the most-visited candidates (no RNG). Below the root
+///   (`GumbelNonRoot::Deterministic`): argmax pi'(a) - N(a) / (1 + sum N)
+///   with pi' = softmax(log P~ + sigma(q_hat)) over L_w, ties to the lowest
+///   id, no RNG; `GumbelNonRoot::Puct` uses PUCT there (ablation). q_hat is
+///   the completed Q (v_mix for unvisited actions, the node's expansion value
+///   as v_hat) min-max rescaled over the node's actions, and
+///   sigma = (c_visit + max N) * c_scale * q_hat. Dirichlet noise must be off
+///   (the constructor throws otherwise). RNG draws per decision with sampled
+///   worlds: 2 * max_simulations (the worlds) + |U| (the Gumbel vector);
+///   perfect worlds: |U|.
+///
 /// **Zero leakage.** The search only ever reads worlds from `make_world`. With
 /// a sampled-world maker (`DeterminizedWorlds`) every world is drawn from what
 /// the deciding player knows, so the root prior — evaluated once, on the
@@ -27,7 +53,7 @@
 /// sampled worlds every node is keyed by what the ROOT's player observes
 /// (single-observer ISMCTS, `root_player_keys = true`).
 ///
-/// **Root prior fill (PUCT).** The root prior covers U = E ∪ O, where E is
+/// **Root prior fill (PUCT, Gumbel).** The root prior covers U = E ∪ O, where E is
 /// the eligible live options (those the first world judges worth
 /// searching, or all of them when none is) and O the options the first
 /// world offers. An option of U the first world does not offer, or that the
@@ -76,10 +102,21 @@ std::vector<Intent> linesWorthSearching(const GameState& state,
                                         const std::vector<Intent>& legal,
                                         const CardRegistry& cards);
 
-enum class SelectionPolicy { UCT, PUCT };
+enum class SelectionPolicy { UCT, PUCT, Gumbel };
 
-/// "uct" / "puct".
+/// "uct" / "puct" / "gumbel".
 const char* toString(SelectionPolicy policy);
+/// "uct" / "puct" / "gumbel"; throws std::invalid_argument otherwise.
+SelectionPolicy parseSelectionPolicy(const std::string& text);
+
+/// The Gumbel rule below the root: the paper's deterministic
+/// pi' - N / (1 + sum N) (default), or PUCT (ablation).
+enum class GumbelNonRoot { Deterministic, Puct };
+
+/// "deterministic" / "puct".
+const char* toString(GumbelNonRoot rule);
+/// "deterministic" / "puct"; throws std::invalid_argument otherwise.
+GumbelNonRoot parseGumbelNonRoot(const std::string& text);
 
 /// A value and a prior from one evaluation of a position.
 struct ValueAndPrior {
@@ -113,10 +150,30 @@ struct IsMctsSearchOptions {
     /// for them, so keyed by it every opponent decision would be a new node
     /// in every world.
     bool root_player_keys = true;
-    /// PUCT only (ignored under UCT): Dirichlet root noise.
+    /// PUCT only (ignored under UCT; must be off under Gumbel): Dirichlet
+    /// root noise.
     double dirichlet_alpha = 0.0;
     double dirichlet_fraction = 0.0;
+
+    // Gumbel only (ignored by UCT/PUCT):
+    /// Max considered root actions. 0 (default) = min(16, max(1, sims / 2));
+    /// either way capped at |U| (`gumbelConsideredCount`).
+    int gumbel_m = 0;
+    /// sigma's visit offset and scale: (c_visit + max N) * c_scale * q_hat.
+    double gumbel_c_visit = 50.0;
+    double gumbel_c_scale = 1.0;
+    /// Multiplier on g (0: no noise, a deterministic search; the draws are
+    /// still taken).
+    double gumbel_scale = 1.0;
+    GumbelNonRoot gumbel_nonroot = GumbelNonRoot::Deterministic;
 };
+
+/// m before the |U| cap: `gumbel_m`, or min(16, max(1, sims / 2)) when it
+/// is 0.
+int gumbelConsideredLimit(const IsMctsSearchOptions& options);
+/// The number of Gumbel candidates for a root of `num_options` options:
+/// min(gumbelConsideredLimit(options), num_options).
+int gumbelConsideredCount(const IsMctsSearchOptions& options, int num_options);
 
 class IsMctsSearch {
 public:
@@ -166,6 +223,8 @@ private:
                                    const std::vector<::open_spiel::Action>& legal);
     ::open_spiel::Action selectPuct(const Node& node,
                                     const std::vector<::open_spiel::Action>& legal);
+    ::open_spiel::Action selectGumbelNonRoot(const Node& node,
+                                             const std::vector<::open_spiel::Action>& legal);
     void setRootPrior(openspiel::RiftboundState& world,
                       const std::map<int, ::open_spiel::Action>& offered,
                       const std::vector<int>& eligible);
@@ -174,6 +233,15 @@ private:
     /// this world's action id); returns a live index.
     int selectRootPuct(const std::map<int, ::open_spiel::Action>& offered);
     int selectRootUct(const std::map<int, ::open_spiel::Action>& offered);
+    /// Gumbel: logits, noise, candidates and schedule, once per decision.
+    void setGumbelRoot(const std::map<int, ::open_spiel::Action>& offered);
+    /// g + logit + sigma(q_hat) per option of U (ascending live index), from
+    /// the current root statistics.
+    std::map<int, double> gumbelRootScores() const;
+    /// Gumbel's candidate for this simulation among `offered_unfiltered`;
+    /// -1 on a miss.
+    int selectRootGumbel(const std::map<int, ::open_spiel::Action>& offered_unfiltered);
+    void fillGumbelSummary(SearchSummary& out, size_t live_size) const;
     /// One root visit of live option `index` (this world's `action`): apply,
     /// descend, back up the root player's return.
     void backUpRoot(openspiel::RiftboundState& world, ::open_spiel::Action action, int index,
@@ -191,6 +259,17 @@ private:
     double root_prior_fill_ = 0.0;
     /// world_0's value for the root player (setRootPrior); Gumbel's v_hat.
     double root_value_hat_ = 0.0;
+    // Gumbel, per decision (cleared in step):
+    std::map<int, double> root_logit_;    // by live index over U
+    std::map<int, double> root_gumbel_;   // by live index over U (x gumbel_scale)
+    std::vector<int> considered_;         // live indices, Gumbel-top-m order
+    std::vector<int> visit_sequence_;     // consideredVisitSequence(m, sims)
+    bool gumbel_ready_ = false;
+    /// Index into visit_sequence_: one per simulation that reached the
+    /// candidate rule (misses included).
+    int sim_index_ = 0;
+    int sh_misses_ = 0;
+    int sh_reassigned_ = 0;
 };
 
 /// Makes the worlds of a search for one observer: copies of a root position

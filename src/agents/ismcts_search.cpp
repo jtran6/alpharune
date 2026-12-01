@@ -3,12 +3,14 @@
 #include "agents/battlefield_assignment.h"
 #include "agents/determinizer.h"
 #include "agents/friendly_harm.h"
+#include "agents/gumbel.h"
 #include "core/game_state.h"
 #include "openspiel/action_vocab.h"
 #include "openspiel/riftbound_game.h"
 #include "openspiel/riftbound_state.h"
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <cstdlib>
 #include <limits>
@@ -44,7 +46,8 @@ namespace riftbound {
 ///   leader's visits. A clear best is that action alone and is not drawn.
 ///   The draw is the search RNG, so a seed repeats the choice. Every
 ///   option's visits are still reported (SearchSummary) for a recorder.
-/// * PUCT (SelectionPolicy::PUCT, V3 self-play) as described in the header.
+/// * PUCT (SelectionPolicy::PUCT, V3 self-play) and Gumbel
+///   (SelectionPolicy::Gumbel, opt-in) as described in the header.
 
 namespace {
 
@@ -104,7 +107,40 @@ T pickTie(const std::vector<T>& candidates, std::mt19937_64& rng) {
 } // namespace
 
 const char* toString(SelectionPolicy policy) {
-    return policy == SelectionPolicy::PUCT ? "puct" : "uct";
+    switch (policy) {
+    case SelectionPolicy::PUCT: return "puct";
+    case SelectionPolicy::Gumbel: return "gumbel";
+    case SelectionPolicy::UCT: break;
+    }
+    return "uct";
+}
+
+SelectionPolicy parseSelectionPolicy(const std::string& text) {
+    if (text == "uct") return SelectionPolicy::UCT;
+    if (text == "puct") return SelectionPolicy::PUCT;
+    if (text == "gumbel") return SelectionPolicy::Gumbel;
+    throw std::invalid_argument("selection policy must be uct, puct or gumbel (got '" + text +
+                                "')");
+}
+
+const char* toString(GumbelNonRoot rule) {
+    return rule == GumbelNonRoot::Puct ? "puct" : "deterministic";
+}
+
+GumbelNonRoot parseGumbelNonRoot(const std::string& text) {
+    if (text == "deterministic") return GumbelNonRoot::Deterministic;
+    if (text == "puct") return GumbelNonRoot::Puct;
+    throw std::invalid_argument("gumbel non-root rule must be deterministic or puct (got '" +
+                                text + "')");
+}
+
+int gumbelConsideredLimit(const IsMctsSearchOptions& options) {
+    if (options.gumbel_m > 0) return options.gumbel_m;
+    return std::min(16, std::max(1, options.max_simulations / 2));
+}
+
+int gumbelConsideredCount(const IsMctsSearchOptions& options, int num_options) {
+    return std::max(0, std::min(gumbelConsideredLimit(options), num_options));
 }
 
 std::vector<Intent> linesWorthSearching(const GameState& state,
@@ -130,6 +166,21 @@ IsMctsSearch::IsMctsSearch(uint64_t seed,
                            IsMctsSearchOptions options)
     : rng_(seed), evaluator_(std::move(evaluator)), options_(options) {
     if (!evaluator_) throw std::invalid_argument("IsMctsSearch: null evaluator");
+    if (options_.policy == SelectionPolicy::Gumbel) {
+        if (options_.dirichlet_fraction > 0.0)
+            throw std::invalid_argument(
+                "IsMctsSearch: Dirichlet noise is replaced by Gumbel noise under "
+                "SelectionPolicy::Gumbel (set dirichlet_fraction = 0)");
+        auto bad = [](double x) { return !std::isfinite(x) || x < 0.0; };
+        if (options_.gumbel_m < 0)
+            throw std::invalid_argument("IsMctsSearch: gumbel_m must be >= 0 (0 = auto)");
+        if (bad(options_.gumbel_c_visit))
+            throw std::invalid_argument("IsMctsSearch: gumbel_c_visit must be >= 0");
+        if (bad(options_.gumbel_c_scale))
+            throw std::invalid_argument("IsMctsSearch: gumbel_c_scale must be >= 0");
+        if (bad(options_.gumbel_scale))
+            throw std::invalid_argument("IsMctsSearch: gumbel_scale must be >= 0");
+    }
 }
 
 IsMctsSearch::IsMctsSearch(uint64_t seed,
@@ -146,6 +197,14 @@ SearchSummary IsMctsSearch::step(const WorldMaker& make_world,
     root_prior_.clear();
     root_prior_fill_ = 0.0;
     root_value_hat_ = 0.0;
+    root_logit_.clear();
+    root_gumbel_.clear();
+    considered_.clear();
+    visit_sequence_.clear();
+    gumbel_ready_ = false;
+    sim_index_ = 0;
+    sh_misses_ = 0;
+    sh_reassigned_ = 0;
     SearchSummary out;
     out.searched = true;
     for (int sim = 0; sim < options_.max_simulations; ++sim) {
@@ -163,11 +222,15 @@ SearchSummary IsMctsSearch::step(const WorldMaker& make_world,
         total += child.visits;
         sum += child.return_sum;
     }
-    if (options_.policy == SelectionPolicy::PUCT) {
+    if (options_.policy != SelectionPolicy::UCT) {
         out.prior.assign(live_legal.size(), 0.0);
         for (const auto& [index, p] : root_prior_) out.prior[static_cast<size_t>(index)] = p;
     }
     out.root_value = total > 0 ? sum / total : 0.0;
+    if (options_.policy == SelectionPolicy::Gumbel) {
+        fillGumbelSummary(out, live_legal.size());
+        return out;
+    }
     // Visit-weighted draw among actions close to the leader. Nothing
     // visited (every line was dropped as empty friendly harm, or the
     // world offered none) stays -1: do not default to a dropped line.
@@ -292,10 +355,164 @@ void IsMctsSearch::simulateRoot(openspiel::RiftboundState& world,
         if (root_prior_.empty())
             setRootPrior(world, offered, eligibleOf(worth, any_worth));
         chosen = selectRootPuct(offered);
+    } else if (options_.policy == SelectionPolicy::Gumbel) {
+        // The root prior, logits and Gumbel noise: once per decision, on
+        // the first world that offers a live option (where PUCT takes its
+        // prior; Dirichlet is off, so setRootPrior draws nothing).
+        if (!gumbel_ready_) {
+            setRootPrior(world, offered, eligibleOf(worth, any_worth));
+            setGumbelRoot(offered);
+        }
+        // A candidate is matched against this world's UNFILTERED legal
+        // intents: the prune is a search heuristic, and the candidates were
+        // already pruned once, on world_0.
+        const std::map<int, ::open_spiel::Action> unfiltered = offer(false);
+        chosen = selectRootGumbel(unfiltered);
+        ++sim_index_;
+        if (chosen < 0) {
+            ++sh_misses_;   // the world is consumed, no root visit
+            return;
+        }
+        backUpRoot(world, unfiltered.at(chosen), chosen, player);
+        return;
     } else {
         chosen = selectRootUct(offered);
     }
     backUpRoot(world, offered.at(chosen), chosen, player);
+}
+
+void IsMctsSearch::setGumbelRoot(const std::map<int, ::open_spiel::Action>& offered) {
+    gumbel_ready_ = true;
+    // U = the keys of root_prior_ (E ∪ O from world_0), ascending live index.
+    // An option sharing its world_0 action id with k-1 others got that id's
+    // whole mass in root_prior_ (PUCT's quirk); Gumbel splits it 1/k so pi'
+    // summed per action id is a distribution.
+    for (const auto& [index, p] : root_prior_) {
+        int k = 1;
+        const auto o = offered.find(index);
+        if (o != offered.end()) {
+            k = 0;
+            for (const auto& [other, action] : offered)
+                if (action == o->second && root_prior_.count(other)) ++k;
+            k = std::max(k, 1);
+        }
+        root_logit_[index] = std::log(std::max(p / static_cast<double>(k), DBL_MIN));
+    }
+    // One draw per option of U, always, in ascending live index: the stream
+    // position does not depend on gumbel_scale, m or the values.
+    for (const auto& [index, logit] : root_logit_)
+        root_gumbel_[index] = options_.gumbel_scale * gumbel::gumbelFromBits(rng_());
+    std::vector<int> order;
+    order.reserve(root_logit_.size());
+    for (const auto& [index, logit] : root_logit_) order.push_back(index);
+    std::stable_sort(order.begin(), order.end(), [&](int a, int b) {
+        return root_gumbel_.at(a) + root_logit_.at(a) > root_gumbel_.at(b) + root_logit_.at(b);
+    });   // ascending index on ties (stable over an ascending list)
+    const int m = gumbelConsideredCount(options_, static_cast<int>(order.size()));
+    considered_.assign(order.begin(), order.begin() + m);
+    visit_sequence_ = gumbel::consideredVisitSequence(m, options_.max_simulations);
+}
+
+std::map<int, double> IsMctsSearch::gumbelRootScores() const {
+    std::vector<int> index;
+    std::vector<double> logit, q;
+    std::vector<int> n;
+    for (const auto& [i, l] : root_logit_) {
+        index.push_back(i);
+        logit.push_back(l);
+        const auto it = root_.find(i);
+        const int visits = it != root_.end() ? it->second.visits : 0;
+        n.push_back(visits);
+        q.push_back(visits > 0 ? it->second.return_sum / visits : 0.0);
+    }
+    const std::vector<double> prior = gumbel::improvedPolicy(logit, {});   // softmax(logit)
+    const std::vector<double> sig = gumbel::sigma(
+        gumbel::completedQNormalized(root_value_hat_, prior, q, n), n, options_.gumbel_c_visit,
+        options_.gumbel_c_scale);
+    std::map<int, double> out;
+    for (size_t k = 0; k < index.size(); ++k)
+        out[index[k]] = root_gumbel_.at(index[k]) + logit[k] + sig[k];
+    return out;
+}
+
+int IsMctsSearch::selectRootGumbel(const std::map<int, ::open_spiel::Action>& offered_unfiltered) {
+    if (considered_.empty() || sim_index_ >= static_cast<int>(visit_sequence_.size())) return -1;
+    const int target = visit_sequence_[static_cast<size_t>(sim_index_)];
+    const std::map<int, double> score = gumbelRootScores();
+    auto visitsOf = [&](int i) {
+        const auto it = root_.find(i);
+        return it != root_.end() ? it->second.visits : 0;
+    };
+    // Candidates this world offers, in ascending live index.
+    std::vector<int> offered;
+    for (int i : considered_)
+        if (offered_unfiltered.count(i)) offered.push_back(i);
+    std::sort(offered.begin(), offered.end());
+    int pick = -1;
+    for (int i : offered) {   // N == target: best score, ties -> lower index
+        if (visitsOf(i) != target) continue;
+        if (pick < 0 || score.at(i) > score.at(pick)) pick = i;
+    }
+    if (pick >= 0) return pick;
+    for (int i : offered) {   // still in the halving: fewest visits, best score
+        const int n = visitsOf(i);
+        if (n < target) continue;
+        if (pick < 0) { pick = i; continue; }
+        const int pn = visitsOf(pick);
+        if (n < pn || (n == pn && score.at(i) > score.at(pick))) pick = i;
+    }
+    if (pick >= 0) ++sh_reassigned_;
+    return pick;
+}
+
+void IsMctsSearch::fillGumbelSummary(SearchSummary& out, size_t live_size) const {
+    out.improved_policy.assign(live_size, 0.0);
+    out.completed_q.assign(live_size, 0.0);
+    out.gumbel.assign(live_size, 0.0);
+    out.considered.assign(live_size, 0);
+    out.root_value_hat = root_value_hat_;
+    out.sh_misses = sh_misses_;
+    out.sh_reassigned = sh_reassigned_;
+    out.chosen = -1;
+    if (root_logit_.empty()) return;
+    std::vector<int> index;
+    std::vector<double> logit, q;
+    std::vector<int> n;
+    for (const auto& [i, l] : root_logit_) {
+        index.push_back(i);
+        logit.push_back(l);
+        const auto it = root_.find(i);
+        const int visits = it != root_.end() ? it->second.visits : 0;
+        n.push_back(visits);
+        q.push_back(visits > 0 ? it->second.return_sum / visits : 0.0);
+    }
+    const std::vector<double> prior = gumbel::improvedPolicy(logit, {});
+    const std::vector<double> cq = gumbel::completedQ(root_value_hat_, prior, q, n);
+    const std::vector<double> sig =
+        gumbel::sigma(gumbel::completedQNormalized(root_value_hat_, prior, q, n), n,
+                      options_.gumbel_c_visit, options_.gumbel_c_scale);
+    const std::vector<double> improved = gumbel::improvedPolicy(logit, sig);
+    for (size_t k = 0; k < index.size(); ++k) {
+        const auto i = static_cast<size_t>(index[k]);
+        out.improved_policy[i] = improved[k];
+        out.completed_q[i] = cq[k];
+        out.gumbel[i] = root_gumbel_.at(index[k]);
+    }
+    for (int i : considered_) out.considered[static_cast<size_t>(i)] = 1;
+    // The halving's final action: among the most-visited candidates, the
+    // best g + logit + sigma(q_hat); ties -> lower index. No RNG.
+    const std::map<int, double> score = gumbelRootScores();
+    int best_n = 0;
+    for (int i : considered_) best_n = std::max(best_n, out.visits[static_cast<size_t>(i)]);
+    if (best_n <= 0) return;
+    std::vector<int> top;
+    for (int i : considered_)
+        if (out.visits[static_cast<size_t>(i)] == best_n) top.push_back(i);
+    std::sort(top.begin(), top.end());
+    int chosen = top.front();
+    for (int i : top)
+        if (score.at(i) > score.at(chosen)) chosen = i;
+    out.chosen = chosen;
 }
 
 std::vector<int> IsMctsSearch::eligibleOf(const std::vector<char>& worth, bool any_worth) {
@@ -410,7 +627,10 @@ std::vector<double> IsMctsSearch::simulate(::open_spiel::State& state) {
     if (legal.empty()) return evaluator_->Evaluate(state);
 
     ::open_spiel::Action chosen = ::open_spiel::kInvalidAction;
-    if (uses_prior) {
+    if (options_.policy == SelectionPolicy::Gumbel &&
+        options_.gumbel_nonroot == GumbelNonRoot::Deterministic) {
+        chosen = selectGumbelNonRoot(node, legal);
+    } else if (uses_prior) {
         chosen = selectPuct(node, legal);
     } else {
         // An action not tried yet, in a shuffled order so the move order does
@@ -494,6 +714,46 @@ std::vector<double> IsMctsSearch::simulate(::open_spiel::State& state) {
     for (const auto& [action, value] : values)
         if (value > best - kTieTolerance) candidates.push_back(action);
     return pickTie(candidates, rng_);
+}
+
+::open_spiel::Action IsMctsSearch::selectGumbelNonRoot(
+    const Node& node, const std::vector<::open_spiel::Action>& legal_in) {
+    // Over the actions this world offers here (L_w), ascending id so a tie
+    // goes to the lowest. No RNG.
+    std::vector<::open_spiel::Action> legal = legal_in;
+    std::sort(legal.begin(), legal.end());
+    std::vector<double> prior, q;
+    std::vector<int> n;
+    double cached = 0.0;
+    for (::open_spiel::Action a : legal) {
+        const auto p = node.prior.find(a);
+        const double v = p != node.prior.end() ? p->second : 0.0;
+        cached += v;
+        prior.push_back(v);
+        const auto c = node.children.find(a);
+        const int visits = c != node.children.end() ? c->second.visits : 0;
+        n.push_back(visits);
+        q.push_back(visits > 0 ? c->second.return_sum / visits : 0.0);
+    }
+    // P~: the cached prior renormalised over L_w (an action without one gets
+    // 1e-8 first, so its log is finite); uniform when nothing is cached.
+    double sum = 0.0;
+    for (double& p : prior) {
+        if (cached <= 0.0) p = 1.0;
+        else p = std::max(p, 1e-8);
+        sum += p;
+    }
+    std::vector<double> logits;
+    logits.reserve(prior.size());
+    for (double& p : prior) {
+        p /= sum;
+        logits.push_back(std::log(p));
+    }
+    const std::vector<double> sig =
+        gumbel::sigma(gumbel::completedQNormalized(node.value_hat, prior, q, n), n,
+                      options_.gumbel_c_visit, options_.gumbel_c_scale);
+    const int pick = gumbel::deterministicSelect(gumbel::improvedPolicy(logits, sig), n);
+    return legal[static_cast<size_t>(std::max(pick, 0))];
 }
 
 // ─── Root mix ──────────────────────────────────────────────────────────────
