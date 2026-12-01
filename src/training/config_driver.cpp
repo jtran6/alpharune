@@ -3,6 +3,8 @@
 #include "ml/feature_extractor.h"
 #include "ml/v3_model.h"
 #include "openspiel/action_vocab.h"
+#include "openspiel/riftbound_game.h"
+#include "rules/deck_validator.h"
 #include "training/replay_buffer.h"
 #include "training/self_play.h"
 #include "training/trainer_v3.h"
@@ -130,6 +132,36 @@ const char* exitTag(int reason) {
 
 }  // namespace
 
+void validateDeckPools(const ::riftbound::config::DeckPools& pools, int legality_date) {
+    const auto& db = ::riftbound::openspiel::sharedCards().db;
+    // Dated validation: reads no global clock and changes none.
+    const int date = legality_date > 0 ? legality_date : legalityDate();
+    const DeckValidator validator(db);
+    std::string problems;
+    int bad = 0;
+    auto check = [&](const char* pool, const std::vector<std::string>& paths) {
+        for (const auto& path : paths) {
+            std::string why;
+            try {
+                const DeckSubmission deck = DeckValidator::loadFromDeckList(path, db);
+                const ValidationResult r = validator.validateOn(deck, date);
+                for (const auto& e : r.errors) why += "\n    " + e;
+                if (r.is_legal) continue;
+            } catch (const std::exception& e) {
+                why = std::string("\n    does not load: ") + e.what();
+            }
+            ++bad;
+            problems += std::string("\n  ") + pool + " pool: " + path + why;
+        }
+    };
+    check("self", pools.self);
+    check("opponent", pools.opponent);
+    if (bad > 0) {
+        throw std::runtime_error("training.deck_pools: " + std::to_string(bad) +
+                                 " illegal deck(s) on " + std::to_string(date) + ":" + problems);
+    }
+}
+
 int runConfigTraining(const ::riftbound::config::Config& cfg) {
     if (!cfg.training.has_value()) {
         throw std::runtime_error("runConfigTraining called without a training block");
@@ -140,14 +172,23 @@ int runConfigTraining(const ::riftbound::config::Config& cfg) {
                                  t.model.kind + ")");
     }
 
+    // Fail before anything is built or written: every pool deck must be legal
+    // on the date the games are played on.
+    validateDeckPools(t.deck_pools);
+    std::cout << "Deck pools: " << t.deck_pools.self.size() << " self + "
+              << t.deck_pools.opponent.size() << " opponent lists legal on "
+              << legalityDate() << "\n";
+
     std::filesystem::create_directories(t.checkpoint_dir);
     auto device = parseDevice(t.train_device);
 
     // LibTorch threads (self_play.h): one intra-op thread per self-play
     // worker on CPU by default; the trainer's thread keeps its own count.
+    // Inter-op is pinned to 1 only when training on CPU: on a GPU device an
+    // explicit per-worker count leaves LibTorch's inter-op pool as it is.
     const int torch_threads =
         resolveTorchThreadsPerWorker(t.torch_threads_per_worker, t.train_device);
-    if (torch_threads > 0) configureTorchInteropThreadsOnce(1);
+    if (t.train_device == "cpu" && torch_threads > 0) configureTorchInteropThreadsOnce(1);
     const int train_threads = torch::get_num_threads();
     std::cout << "LibTorch threads: trainer intra-op=" << train_threads
               << "  per self-play worker intra-op="
@@ -159,6 +200,8 @@ int runConfigTraining(const ::riftbound::config::Config& cfg) {
     train_cfg.weight_decay = t.optimizer.weight_decay;
     train_cfg.grad_clip = t.optimizer.grad_clip;
 
+    // Seeded weights: the same config seed builds the same initial model.
+    torch::manual_seed(static_cast<uint64_t>(cfg.seed));
     auto v3_cfg = buildV3ModelConfig(t.model);
     ::riftbound::ml::V3Model model(v3_cfg);
     if (t.resume_checkpoint.has_value()) {
