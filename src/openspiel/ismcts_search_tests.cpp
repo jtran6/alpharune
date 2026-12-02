@@ -39,6 +39,7 @@
 #include "agents/determinizer.h"
 #include "agents/gumbel.h"
 #include "agents/ismcts_search.h"
+#include "agents/search_agent_spec.h"
 #include "core/game_state.h"
 #include "engine/knowledge_tracker.h"
 #include "ml/feature_extractor.h"
@@ -691,6 +692,7 @@ TEST(SelfPlayV3HonestAndDeterministicTest, HeuristicBootstrapGameIsHonestAndRepe
         EXPECT_EQ(a.samples[i].flat_state, b.samples[i].flat_state) << "tuple " << i;
         EXPECT_EQ(a.samples[i].legal_actions, b.samples[i].legal_actions) << "tuple " << i;
         EXPECT_EQ(a.samples[i].policy_over_legal, b.samples[i].policy_over_legal) << "tuple " << i;
+        EXPECT_EQ(a.samples[i].skip_policy, b.samples[i].skip_policy) << "tuple " << i;
         EXPECT_EQ(a.samples[i].value, b.samples[i].value) << "tuple " << i;
     }
     std::cout << "[ self-play (heuristic, det=weighted, sims=8): " << a.decisions
@@ -754,6 +756,7 @@ TEST(SelfPlayV3HonestAndDeterministicTest, HeuristicGumbelGameIsHonestAndRepeata
         EXPECT_EQ(a.samples[i].flat_state, b.samples[i].flat_state) << "tuple " << i;
         EXPECT_EQ(a.samples[i].legal_actions, b.samples[i].legal_actions) << "tuple " << i;
         EXPECT_EQ(a.samples[i].policy_over_legal, b.samples[i].policy_over_legal) << "tuple " << i;
+        EXPECT_EQ(a.samples[i].skip_policy, b.samples[i].skip_policy) << "tuple " << i;
         EXPECT_EQ(a.samples[i].value, b.samples[i].value) << "tuple " << i;
     }
     std::cout << "[ self-play (heuristic Gumbel, target=improved, act=sh, sims=8): "
@@ -1479,4 +1482,58 @@ TEST(IsMctsGumbelSearchTest, NonRootPuctAblationAndOptionChecks) {
     EXPECT_EQ(IsMctsSearchOptions{}.gumbel_scale, 1.0);
 }
 
-}  // namespace riftbound::test::ismcts_search
+TEST(SearchAgentSpecParse, SelectCAndGumbelKeys) {
+    SearchAgentSpec spec = parseSearchAgentSpec("alpha");
+    EXPECT_EQ(spec.select, "uct");
+    EXPECT_FALSE(spec.select_set);
+    EXPECT_DOUBLE_EQ(spec.c, kDefaultAgentC);
+    EXPECT_DOUBLE_EQ(spec.gumbel_scale, 0.0);
+    EXPECT_TRUE(spec.model.empty());
+
+    spec = parseSearchAgentSpec("alpha:sims=16,select=gumbel,det=weighted");
+    EXPECT_EQ(spec.select, "gumbel");
+    EXPECT_EQ(spec.sims, 16);
+    EXPECT_DOUBLE_EQ(spec.gumbel_scale, 0.0);
+
+    spec = parseSearchAgentSpec(
+        "ismcts:sims=32,select=gumbel,c=1.5,m=8,c_visit=40,c_scale=0.1,gscale=1,nonroot=puct");
+    EXPECT_EQ(spec.select, "gumbel");
+    EXPECT_DOUBLE_EQ(spec.c, 1.5);
+    EXPECT_EQ(spec.gumbel_m, 8);
+    EXPECT_DOUBLE_EQ(spec.gumbel_c_visit, 40.0);
+    EXPECT_DOUBLE_EQ(spec.gumbel_c_scale, 0.1);
+    EXPECT_DOUBLE_EQ(spec.gumbel_scale, 1.0);
+    EXPECT_EQ(spec.gumbel_nonroot, "puct");
+
+    spec = parseSearchAgentSpec("alpha:select=puct,c=3,model=/tmp/ckpt.pt");
+    EXPECT_EQ(spec.select, "puct");
+    EXPECT_EQ(spec.model, "/tmp/ckpt.pt");
+
+    EXPECT_EQ(expandSearchAgentAlias("ismcts:100"), "ismcts:sims=100");
+    EXPECT_EQ(expandSearchAgentAlias("ismcts-perfect:50"), "ismcts:sims=50,world=perfect");
+    EXPECT_EQ(expandSearchAgentAlias("mcts:20"), "mcts:sims=20");
+    EXPECT_EQ(appendSearchSelect("alpha:sims=25", "gumbel"), "alpha:sims=25,select=gumbel");
+    EXPECT_EQ(appendSearchSelect("alpha:sims=25,select=puct", "gumbel"),
+              "alpha:sims=25,select=puct");
+}
+
+TEST(SearchAgentSpecParse, RejectsSelectAndGumbelKeysInTheWrongPlace) {
+    auto rejects = [](const std::string& spec, const std::string& needle) {
+        try {
+            parseSearchAgentSpec(spec);
+            ADD_FAILURE() << spec << " was accepted";
+        } catch (const std::invalid_argument& e) {
+            EXPECT_NE(std::string(e.what()).find(needle), std::string::npos)
+                << spec << ": " << e.what();
+        }
+    };
+    rejects("mcts:sims=5,select=gumbel", "select= applies only");
+    rejects("mcts:sims=5,c=2", "select= applies only");
+    rejects("ismcts:sims=8,m=4", "need select=gumbel");
+    rejects("alpha:gscale=1", "need select=gumbel");
+    rejects("alpha:select=uct,c_visit=50", "need select=gumbel");
+    rejects("ismcts:sims=8,select=bayes", "select must be");
+    rejects("alpha:model=", "non-empty path");
+    rejects("ismcts:sims=8,model=/tmp/x.pt", "model= applies only");
+    rejects("alpha:select=gumbel,gscale=-1", "gscale must be >= 0");
+}

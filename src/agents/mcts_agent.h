@@ -30,8 +30,12 @@
 /// Wiring: see `buildAgent` in `src/main.cpp` (`mcts:sims=N`).
 
 #include "agent_interface.h"
-#include "agents/determinizer_mode.h"
+#include "agents/determinizer.h"
+#include "agents/ismcts_search.h"
+#include "agents/search_agent_spec.h"
 #include "agents/search_summary.h"
+
+#include "open_spiel/algorithms/mcts.h"
 
 #include <cstdint>
 #include <memory>
@@ -135,7 +139,9 @@ public:
                 int         sims,
                 WorldModel  world = WorldModel::Sampled,
                 MatchFormat format = MatchFormat::BestOf1,
-                DeterminizerOptions det = {});
+                DeterminizerOptions det = {},
+                IsMctsSearchOptions select = {},
+                std::shared_ptr<::open_spiel::algorithms::Evaluator> evaluator = nullptr);
     ~IsMctsAgent() override;
 
     IsMctsAgent(const IsMctsAgent&) = delete;
@@ -160,6 +166,14 @@ public:
     /// world=perfect, which draws none).
     DeterminizerMode determinizerMode() const;
 
+    /// Evaluator calls (Evaluate / EvaluateAndPrior) across every search
+    /// this seat has run.
+    long evaluatorCalls() const;
+
+    /// The options this seat was built with (UCT c=2 unless the caller set
+    /// select / c / the Gumbel keys).
+    const IsMctsSearchOptions& searchOptions() const;
+
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
@@ -170,10 +184,13 @@ private:
 /// action it plays is that search's root mix.
 ///
 /// CLI: `alpha`, or `alpha:sims=N[,world=sampled|perfect][,det=uniform|weighted]`
+/// plus `select=uct|puct|gumbel` (default uct), `c=X`, the Gumbel keys, and
+/// `model=PATH` (a V3 checkpoint as the evaluator, LibTorch builds)
 /// (agents/search_agent_spec.h). With no `sims`,
 /// the budget is `kDefaultSims` — 50, the same budget as the
 /// `ismcts:sims=50` matchup seat. `world=perfect` searches the real hidden
-/// cards instead.
+/// cards instead. Under Gumbel the seat plays the Sequential-Halving final
+/// action (`summary.chosen`) with no root mix; `gscale` defaults to 0.
 class AlphaAgent : public AgentInterface {
 public:
     /// Simulation budget of a bare `alpha` spec.
@@ -187,7 +204,9 @@ public:
                int         sims = kDefaultSims,
                IsMctsAgent::WorldModel world = IsMctsAgent::WorldModel::Sampled,
                MatchFormat format = MatchFormat::BestOf1,
-               DeterminizerOptions det = {});
+               DeterminizerOptions det = {},
+               IsMctsSearchOptions select = {},
+               std::shared_ptr<::open_spiel::algorithms::Evaluator> evaluator = nullptr);
     ~AlphaAgent() override;
 
     AlphaAgent(const AlphaAgent&) = delete;
@@ -198,9 +217,34 @@ public:
         const std::vector<Intent>& legal_actions
     ) override;
 
+    const SearchSummary& lastSearch() const;
+    void setCheckWorlds(bool on);
+    long worldsChecked() const;
+    DeterminizerMode determinizerMode() const;
+    long evaluatorCalls() const;
+    const IsMctsSearchOptions& searchOptions() const;
+
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
+
+/// Build an ismcts / alpha / mcts seat from a parsed spec (shared by
+/// `riftbound`, `search_strength`, and `deck_explorer`). `model=PATH` loads
+/// a V3 checkpoint as the evaluator (LibTorch builds); a bad path throws
+/// with the path in the message.
+std::unique_ptr<AgentInterface> makeSearchAgent(
+    const SearchAgentSpec& spec,
+    const std::string& deck1,
+    const std::string& deck2,
+    const std::string& registry,
+    uint64_t engine_seed,
+    uint64_t agent_seed,
+    MatchFormat format = MatchFormat::BestOf1);
+
+/// Map a parsed ismcts/alpha spec onto search options. `gscale` defaults to
+/// 0 (agent-seat Q6) unless the spec set it. `root_player_keys` is true for
+/// sampled worlds, false for world=perfect, as today's seats.
+IsMctsSearchOptions searchOptionsFromSpec(const SearchAgentSpec& spec, bool root_player_keys);
 
 } // namespace riftbound

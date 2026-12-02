@@ -7,6 +7,7 @@
 ///                 [--stage1-pairs 10] [--stage2-pairs 15] [--stage3-pairs 25]
 ///                 [--stage1-agent random-player:pass=0]
 ///                 [--stage2-agent alpha:sims=25 | --stage2-sims 25]
+///                 [--stage2-select uct|puct|gumbel]
 ///                 [--stage3-agent alpha:sims=50 | --stage3-sims 50]
 ///                 [--json] [--out-deck FILE] [--out-dir DIR]
 ///
@@ -72,15 +73,19 @@ const char* kUsage =
     "  --stage3-agent SPEC      default alpha:sims=50\n"
     "  --stage2-sims N          shorthand for --stage2-agent alpha:sims=N\n"
     "  --stage3-sims N          shorthand for --stage3-agent alpha:sims=N\n"
+    "  --stage2-select SEL      uct|puct|gumbel (default uct). Appends\n"
+    "                           select= to the stage-2 agent unless the spec\n"
+    "                           already names one. Stage 3 is unchanged.\n"
     "  --telemetry-top N        telemetry rows per candidate in the table (default 15)\n"
     "  --json                   print the report as JSON instead of the table\n"
     "  --out-deck FILE          write the recommended deck list to FILE\n"
     "  --out-dir DIR            write candidates/, promoted/, recommended.txt,\n"
     "                           report.txt and report.json under DIR\n"
     "Agent specs: random, random-player[:pass=P], alpha[:sims=N], ismcts:sims=N,\n"
-    "mcts:sims=N. alpha and ismcts also take ,world=sampled|perfect and\n"
+    "mcts:sims=N. alpha and ismcts also take ,world=sampled|perfect,\n"
     ",det=uniform|weighted (tournament-weighted worlds; det_region=NA+EU filters\n"
-    "the lists), e.g. --stage3-agent alpha:sims=50,det=weighted.\n";
+    "the lists), ,select=uct|puct|gumbel, ,c=X, the Gumbel keys, and (alpha)\n"
+    ",model=PATH, e.g. --stage3-agent alpha:sims=50,det=weighted,select=gumbel.\n";
 
 /// A search seat (agents/search_agent_spec.h, the same parser as the
 /// riftbound binary): alpha[:sims=N][,world=..][,det=uniform|weighted],
@@ -101,16 +106,7 @@ AgentFactory buildFactory(const std::string& spec, const std::string& p1_path,
         throw std::runtime_error("search agent '" + spec + "' needs deck list files");
     return [s, p1_path, p2_path](int seat, uint64_t game_seed) -> std::unique_ptr<AgentInterface> {
         const uint64_t derived = game_seed * 2 + static_cast<uint64_t>(seat);
-        if (s.kind == "mcts")
-            return std::make_unique<MctsAgent>(p1_path, p2_path, "", game_seed, derived, s.sims);
-        const auto world = s.perfect_world ? IsMctsAgent::WorldModel::Perfect
-                                           : IsMctsAgent::WorldModel::Sampled;
-        const DeterminizerOptions det{s.det, s.det_region};
-        if (s.kind == "ismcts")
-            return std::make_unique<IsMctsAgent>(p1_path, p2_path, "", game_seed, derived, s.sims,
-                                                 world, MatchFormat::BestOf1, det);
-        return std::make_unique<AlphaAgent>(p1_path, p2_path, "", game_seed, derived, s.sims, world,
-                                            MatchFormat::BestOf1, det);
+        return makeSearchAgent(s, p1_path, p2_path, "", game_seed, derived);
     };
 }
 
@@ -144,7 +140,8 @@ int main(int argc, char** argv) {
     std::set<std::string> value_flags = {
         "--legend", "--region", "--legality-date", "--gauntlet", "--opponents", "--threads",
         "--seed", "--stage1-pairs", "--stage2-pairs", "--stage3-pairs", "--stage1-agent",
-        "--stage2-agent", "--stage3-agent", "--stage2-sims", "--stage3-sims", "--out-deck",
+        "--stage2-agent", "--stage3-agent", "--stage2-sims", "--stage3-sims", "--stage2-select",
+        "--out-deck",
         "--out-dir", "--list-root", "--telemetry-top"};
     try {
         for (int i = 1; i < argc; ++i) {
@@ -214,6 +211,13 @@ int main(int argc, char** argv) {
         if (opt.count("--stage1-agent")) stages[0].agent = opt["--stage1-agent"];
         if (opt.count("--stage2-agent")) stages[1].agent = opt["--stage2-agent"];
         if (opt.count("--stage3-agent")) stages[2].agent = opt["--stage3-agent"];
+        if (opt.count("--stage2-select")) {
+            const std::string sel = opt["--stage2-select"];
+            if (sel != "uct" && sel != "puct" && sel != "gumbel")
+                throw std::invalid_argument(
+                    "--stage2-select must be uct, puct or gumbel, got '" + sel + "'");
+            stages[1].agent = appendSearchSelect(stages[1].agent, sel);
+        }
         for (const StageConfig& s : stages) checkAgentSpec(s.agent);
 
         const bool json = opt.count("--json") > 0;
