@@ -699,6 +699,69 @@ TEST(SelfPlayV3HonestAndDeterministicTest, HeuristicBootstrapGameIsHonestAndRepe
               << a.exit_reason << " ]\n";
 }
 
+TEST(SelfPlayV3HonestAndDeterministicTest, HeuristicGumbelGameIsHonestAndRepeatable) {
+    auto game = loadTournamentGame(2026);
+    ASSERT_NE(game, nullptr);
+    training::SelfPlayConfig cfg;
+    cfg.mcts_sims = 8;
+    cfg.max_decisions = 600;
+    cfg.use_model = false;
+    cfg.world = training::SelfPlayWorld::Sampled;
+    cfg.det = DeterminizerMode::Weighted;
+    cfg.check_worlds = true;
+    cfg.det_roots = {tournamentRoot()};
+    cfg.select = SelectionPolicy::Gumbel;
+    cfg.policy_target = training::PolicyTarget::Improved;
+    cfg.gumbel_act = training::GumbelAct::SH;
+    const training::SelfPlayWorker worker(dbOf(*game), cfg);
+    ASSERT_EQ(worker.determinizerMode(), DeterminizerMode::Weighted);
+
+    auto play = [&]() {
+        std::mt19937 rng(424242);
+        return worker.playGame(*game, std::make_shared<training::HeuristicValueEvaluator>(), rng);
+    };
+    const training::SelfPlayGameRecord a = play();
+    const training::SelfPlayGameRecord b = play();
+
+    EXPECT_GT(a.decisions, 20);
+    EXPECT_GT(a.searched_decisions, 10);
+    EXPECT_GT(a.worlds_checked, 0);
+    EXPECT_EQ(a.worlds_checked, a.searched_decisions * cfg.mcts_sims);
+    EXPECT_EQ(a.world_check_violations, 0);
+    for (const auto& p : a.world_check_problems) ADD_FAILURE() << p;
+    ASSERT_EQ(a.samples.size(), static_cast<size_t>(a.decisions));
+    for (size_t i = 0; i < a.samples.size(); ++i) {
+        const auto& s = a.samples[i];
+        ASSERT_EQ(s.flat_state.size(), static_cast<size_t>(ml::kStateFeatureDim));
+        ASSERT_EQ(s.policy_over_legal.size(), s.legal_actions.size());
+        ASSERT_TRUE(std::is_sorted(s.legal_actions.begin(), s.legal_actions.end()));
+        double sum = 0.0;
+        for (float p : s.policy_over_legal) {
+            EXPECT_GE(p, 0.0f);
+            sum += p;
+        }
+        EXPECT_NEAR(sum, 1.0, 1e-5) << "tuple " << i;
+        EXPECT_GE(s.value, -1.0f);
+        EXPECT_LE(s.value, 1.0f);
+        EXPECT_NE(std::find(s.legal_actions.begin(), s.legal_actions.end(),
+                            a.actions_played[i]),
+                  s.legal_actions.end());
+    }
+    ASSERT_EQ(a.samples.size(), b.samples.size());
+    EXPECT_EQ(a.actions_played, b.actions_played);
+    EXPECT_EQ(a.returns, b.returns);
+    for (size_t i = 0; i < a.samples.size(); ++i) {
+        EXPECT_EQ(a.samples[i].flat_state, b.samples[i].flat_state) << "tuple " << i;
+        EXPECT_EQ(a.samples[i].legal_actions, b.samples[i].legal_actions) << "tuple " << i;
+        EXPECT_EQ(a.samples[i].policy_over_legal, b.samples[i].policy_over_legal) << "tuple " << i;
+        EXPECT_EQ(a.samples[i].value, b.samples[i].value) << "tuple " << i;
+    }
+    std::cout << "[ self-play (heuristic Gumbel, target=improved, act=sh, sims=8): "
+              << a.decisions << " decisions, " << a.searched_decisions << " searched, "
+              << a.worlds_checked << " worlds checked, " << a.world_check_violations
+              << " violations, exit=" << a.exit_reason << " ]\n";
+}
+
 TEST(SelfPlayV3HonestAndDeterministicTest, ConfigStringsParse) {
     EXPECT_EQ(training::parseSelfPlayWorld("sampled"), training::SelfPlayWorld::Sampled);
     EXPECT_EQ(training::parseSelfPlayWorld("perfect"), training::SelfPlayWorld::Perfect);
@@ -711,6 +774,88 @@ TEST(SelfPlayV3HonestAndDeterministicTest, ConfigStringsParse) {
     EXPECT_EQ(defaults.det, DeterminizerMode::Weighted);
     EXPECT_EQ(defaults.det_region, "ALL");
     EXPECT_FALSE(defaults.check_worlds);
+    EXPECT_EQ(defaults.select, SelectionPolicy::PUCT);
+    EXPECT_EQ(defaults.policy_target, training::PolicyTarget::Visits);
+    EXPECT_EQ(defaults.gumbel_act, training::GumbelAct::SH);
+    EXPECT_EQ(defaults.gumbel_scale, 1.0);
+    EXPECT_EQ(defaults.gumbel_m, 0);
+    EXPECT_EQ(training::parsePolicyTarget("visits"), training::PolicyTarget::Visits);
+    EXPECT_EQ(training::parsePolicyTarget("improved"), training::PolicyTarget::Improved);
+    EXPECT_THROW(training::parsePolicyTarget("auto"), std::invalid_argument);
+    EXPECT_EQ(training::resolvePolicyTarget(SelectionPolicy::PUCT, "auto"),
+              training::PolicyTarget::Visits);
+    EXPECT_EQ(training::resolvePolicyTarget(SelectionPolicy::Gumbel, "auto"),
+              training::PolicyTarget::Improved);
+    EXPECT_EQ(training::resolvePolicyTarget(SelectionPolicy::Gumbel, "visits"),
+              training::PolicyTarget::Visits);
+    EXPECT_THROW(training::resolvePolicyTarget(SelectionPolicy::PUCT, "improved"),
+                 std::invalid_argument);
+    EXPECT_EQ(training::parseGumbelAct("sh"), training::GumbelAct::SH);
+    EXPECT_EQ(training::parseGumbelAct("temperature"), training::GumbelAct::Temperature);
+    EXPECT_THROW(training::parseGumbelAct("argmax"), std::invalid_argument);
+}
+
+TEST(SelfPlayV3HonestAndDeterministicTest, LegalIndexAndPolicyFromMassAndChosenNone) {
+    using training::legalIndexOfLiveChoice;
+    using training::policyFromMass;
+    using training::pickSelfPlayAction;
+    const std::vector<int> ids{10, 30, 20};
+    const std::vector<::open_spiel::Action> legal{10, 20, 30, 40};
+    EXPECT_EQ(legalIndexOfLiveChoice(0, ids, legal), 0u);
+    EXPECT_EQ(legalIndexOfLiveChoice(1, ids, legal), 2u);  // 30
+    EXPECT_EQ(legalIndexOfLiveChoice(2, ids, legal), 1u);  // 20
+    EXPECT_EQ(legalIndexOfLiveChoice(-1, ids, legal), legal.size());
+    EXPECT_EQ(legalIndexOfLiveChoice(3, ids, legal), legal.size());
+    EXPECT_EQ(legalIndexOfLiveChoice(0, std::vector<int>{99}, legal), legal.size());
+
+    const auto p = policyFromMass({1.0, 1.0, 2.0});
+    ASSERT_EQ(p.size(), 3u);
+    EXPECT_NEAR(p[0], 0.25f, 1e-6);
+    EXPECT_NEAR(p[1], 0.25f, 1e-6);
+    EXPECT_NEAR(p[2], 0.50f, 1e-6);
+    const auto u = policyFromMass({0.0, 0.0, 0.0});
+    ASSERT_EQ(u.size(), 3u);
+    EXPECT_NEAR(u[0], 1.0f / 3.0f, 1e-6);
+    EXPECT_NEAR(u[1], 1.0f / 3.0f, 1e-6);
+    EXPECT_NEAR(u[2], 1.0f / 3.0f, 1e-6);
+    const auto nanp = policyFromMass({std::numeric_limits<double>::quiet_NaN(), -1.0, 0.0});
+    ASSERT_EQ(nanp.size(), 3u);
+    EXPECT_NEAR(nanp[0], 1.0f / 3.0f, 1e-6);
+
+    training::SelfPlayConfig gumbel;
+    gumbel.select = SelectionPolicy::Gumbel;
+    gumbel.gumbel_act = training::GumbelAct::SH;
+    SearchSummary none;
+    none.chosen = -1;
+    const std::vector<::open_spiel::Action> three{1, 2, 3};
+    std::mt19937 rng_a(7), rng_b(7);
+    const size_t a = pickSelfPlayAction(gumbel, /*searched=*/true, none, {}, three,
+                                        {0, 0, 0}, 0, rng_a);
+    const size_t b = pickSelfPlayAction(gumbel, true, none, {}, three, {0, 0, 0}, 0, rng_b);
+    EXPECT_EQ(a, b);
+    EXPECT_LT(a, three.size());
+    // The fallback is a uniform draw, not legal[0]: many seeds shouldn't
+    // all collapse to index 0.
+    int nonzero = 0;
+    for (int seed = 1; seed <= 64; ++seed) {
+        std::mt19937 rng(static_cast<uint32_t>(seed));
+        if (pickSelfPlayAction(gumbel, true, none, {}, three, {0, 0, 0}, 0, rng) != 0)
+            ++nonzero;
+    }
+    EXPECT_GT(nonzero, 0);
+
+    SearchSummary chosen;
+    chosen.chosen = 1;  // live id 30 -> legal index 2
+    std::mt19937 rng(1);
+    EXPECT_EQ(pickSelfPlayAction(gumbel, true, chosen, ids, legal, {0, 0, 0, 0}, 0, rng),
+              2u);
+
+    // PUCT unsearched after the temperature drop still picks legal[0]
+    // (first among equals) — defaults must not change.
+    training::SelfPlayConfig puct;
+    puct.temperature_drop_at_decision = 0;
+    std::mt19937 rng_p(99);
+    EXPECT_EQ(pickSelfPlayAction(puct, false, none, {}, three, {0, 0, 0}, 10, rng_p), 0u);
 }
 
 // ─── IsMctsGumbel* (Phase 5 PR A) ──────────────────────────────────────────
