@@ -262,7 +262,7 @@ TEST_F(C0Test, HallowedTomb_ReturnsTheChosenChampionAndCanBeDeclined) {
     EXPECT_EQ(state.player(P1).champion_zone, kInvalidId);
     EXPECT_TRUE(inTrash(P1, chosen));
 
-    EnginePathAgent yes(EnginePathAgent::script({1}));
+    EnginePathAgent yes(EnginePathAgent::script({1, EnginePathAgent::kRest}));
     fireTriggerThroughEngine(tomb, TriggerType::WhenYouHoldHere, &yes);
     EXPECT_EQ(state.player(P1).champion_zone, chosen);
     EXPECT_FALSE(inTrash(P1, chosen));
