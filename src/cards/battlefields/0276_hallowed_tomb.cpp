@@ -45,9 +45,11 @@ public:
                                  [&]() { return !candidates().empty(); });
         GameObjectId champ = kInvalidId;
         if (go >= 1) {
+            // A card in the trash is a target (CR 355.9.a). Always through
+            // pickTarget: it is chosen at finalization, and at resolution
+            // pickTarget returns that pick or a mistarget (CR 359.3.e.6).
             const auto cands = candidates();
-            if (cands.size() == 1) champ = cands.front();
-            else if (cands.size() > 1)
+            if (!cands.empty())
                 champ = pickTarget(ctx, "Hallowed Tomb: which Chosen Champion from your trash?",
                                    cands);
         }
