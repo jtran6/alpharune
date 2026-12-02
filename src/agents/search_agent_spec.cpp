@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <set>
 #include <stdexcept>
 
 namespace riftbound {
@@ -71,8 +72,19 @@ std::string expandSearchAgentAlias(const std::string& s) {
 }
 
 std::string appendSearchSelect(const std::string& spec, const std::string& select) {
-    if (spec.find("select=") != std::string::npos) return spec;
-    if (spec.find(':') == std::string::npos) return spec + ":select=" + select;
+    const auto colon = spec.find(':');
+    if (colon == std::string::npos) return spec + ":select=" + select;
+    // An exact `select` key among the options, not a substring (a model
+    // path may contain "select=").
+    const std::string rest = spec.substr(colon + 1);
+    std::size_t i = 0;
+    while (i <= rest.size()) {
+        std::size_t comma = rest.find(',', i);
+        if (comma == std::string::npos) comma = rest.size();
+        const std::string item = rest.substr(i, comma - i);
+        if (item.substr(0, item.find('=')) == "select") return spec;
+        i = comma + 1;
+    }
     return spec + ",select=" + select;
 }
 
@@ -86,6 +98,7 @@ SearchAgentSpec parseSearchAgentSpec(const std::string& s) {
                                     "'. Expected one of: mcts, ismcts, alpha.");
     const bool world_kind = searchAgentTakesWorld(out.kind);
     bool region_set = false;
+    std::set<std::string> seen;
     if (colon != std::string::npos) {
         const std::string rest = s.substr(colon + 1);
         std::size_t i = 0;
@@ -118,6 +131,9 @@ SearchAgentSpec parseSearchAgentSpec(const std::string& s) {
                 throw std::invalid_argument("Agent spec '" + s + "': unrecognised option '" +
                                             item + "'." + expected);
             }
+            if (!seen.insert(key).second)
+                throw std::invalid_argument("Agent spec '" + s + "': " + key +
+                                            "= is given more than once.");
             const std::string val = item.substr(eq + 1);
             if (key == "world") {
                 if (val == "perfect") out.perfect_world = true;
@@ -178,6 +194,9 @@ SearchAgentSpec parseSearchAgentSpec(const std::string& s) {
                 }
             } else if (isDoubleKey(key)) {
                 const double x = parseDouble(val, s, key);
+                if (key == "c" && x <= 0.0)
+                    throw std::invalid_argument("Agent spec '" + s +
+                                                "': c must be > 0, got '" + val + "'.");
                 if (key != "c" && x < 0.0)
                     throw std::invalid_argument("Agent spec '" + s + "': " + key +
                                                 " must be >= 0, got '" + val + "'.");

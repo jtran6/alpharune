@@ -1563,6 +1563,15 @@ TEST(SearchAgentSpecParse, RejectsSelectAndGumbelKeysInTheWrongPlace) {
     rejects("alpha:model=", "non-empty path");
     rejects("ismcts:sims=8,model=/tmp/x.pt", "model= applies only");
     rejects("alpha:select=gumbel,gscale=-1", "gscale must be >= 0");
+    rejects("alpha:select=gumbel,select=uct", "select= is given more than once");
+    rejects("alpha:sims=8,sims=16", "sims= is given more than once");
+    rejects("alpha:select=uct,c=0", "c must be > 0");
+    rejects("ismcts:sims=8,c=-1", "c must be > 0");
+    // appendSearchSelect matches the select key exactly, not a substring.
+    EXPECT_EQ(appendSearchSelect("alpha:model=/tmp/select=x.pt", "gumbel"),
+              "alpha:model=/tmp/select=x.pt,select=gumbel");
+    EXPECT_EQ(appendSearchSelect("alpha:sims=8,select=uct", "gumbel"), "alpha:sims=8,select=uct");
+    EXPECT_EQ(appendSearchSelect("alpha", "puct"), "alpha:select=puct");
 }
 
 /// The opponent's Chosen Champion as `observer` sees it before a redraw:
