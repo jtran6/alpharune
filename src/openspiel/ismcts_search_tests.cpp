@@ -1359,6 +1359,58 @@ TEST(IsMctsGumbelBudgetTest, AlternatingWorldsOverAnOverlappingDecisionPair) {
     EXPECT_EQ(cells, 6);
 }
 
+/// S1: catch-up is restricted to the frozen survivor set from the cut, so
+/// an eliminated candidate cannot receive a visit after a later score flip
+/// would have ranked it back into the current top-S.
+TEST(IsMctsGumbelBudgetTest, EliminatedCandidateNeverGetsAVisitAfterElimination) {
+    // A 4-candidate, 16-sim schedule: t=0,1 (S=4) then t=2..5 (S=2).
+    // After the cut, survivors {0,1} have 3 visits and the eliminated
+    // {2,3} have 2. Scores then flip so 2 and 3 are the current top-2, and
+    // only they are offered (N == t finds no one). Catch-up must miss
+    // rather than revive 2 or 3 — without the freeze it would visit them.
+    const std::vector<int> considered{0, 1, 2, 3};
+    const auto seq = gumbel::consideredVisitSequence(4, 16);
+    ASSERT_EQ(seq.size(), 16u);
+    const int t_cut = seq[8];  // first post-cut target (2)
+    EXPECT_EQ(std::count(seq.begin(), seq.end(), t_cut), 2);
+    EXPECT_EQ(std::count(seq.begin(), seq.end(), 0), 4);
+    EXPECT_EQ(std::count(seq.begin(), seq.end(), 1), 4);
+
+    const std::map<int, double> at_cut{{0, 4.0}, {1, 3.0}, {2, 2.0}, {3, 1.0}};
+    const auto phase0 = gumbelHalvingSurvivors(considered, {}, 4, at_cut);
+    ASSERT_EQ(phase0, considered);
+    const auto survivors = gumbelHalvingSurvivors(considered, phase0, 2, at_cut);
+    EXPECT_EQ(survivors, (std::vector<int>{0, 1}));
+
+    // After the two t=2 visits, scores flip: eliminated now outrank everyone.
+    const std::map<int, double> flipped{{0, 0.0}, {1, 0.5}, {2, 9.0}, {3, 8.0}};
+    const std::map<int, int> visits{{0, 3}, {1, 3}, {2, 2}, {3, 2}};
+    const std::map<int, ::open_spiel::Action> only_elim{{2, 2}, {3, 3}};
+    const int t = 3;
+    // Re-ranking all considered by the flipped scores would pick 2 or 3
+    // (N=2 < 3, offered, current top-S). The frozen set must not.
+    const auto naive = gumbelHalvingSurvivors(considered, {}, 2, flipped);
+    EXPECT_EQ(naive, (std::vector<int>{2, 3})) << "the fixture no longer flips the top-S";
+    EXPECT_GE(gumbelCatchUpCandidate(naive, only_elim, visits, t, flipped), 2)
+        << "naive catch-up should revive an eliminated candidate";
+
+    const int pick = gumbelCatchUpCandidate(survivors, only_elim, visits, t, flipped);
+    EXPECT_EQ(pick, -1) << "catch-up revived eliminated live index " << pick;
+
+    // A lagging frozen survivor is still eligible (the point of fix (b)).
+    const std::map<int, int> lag{{0, 2}, {1, 3}, {2, 2}, {3, 2}};
+    const std::map<int, ::open_spiel::Action> offers_lag{{0, 0}, {2, 2}, {3, 3}};
+    EXPECT_EQ(gumbelCatchUpCandidate(survivors, offers_lag, lag, t, flipped), 0);
+
+    // Re-ranking the frozen pool by the flipped scores may reorder it, but
+    // it cannot admit 2 or 3. (selectRootGumbel does not re-rank when S is
+    // unchanged; this guards the helper.)
+    const auto frozen = gumbelHalvingSurvivors(considered, survivors, 2, flipped);
+    ASSERT_EQ(frozen.size(), 2u);
+    EXPECT_NE(std::find(frozen.begin(), frozen.end(), 0), frozen.end());
+    EXPECT_NE(std::find(frozen.begin(), frozen.end(), 1), frozen.end());
+}
+
 TEST(IsMctsGumbelSearchTest, NonRootPuctAblationAndOptionChecks) {
     auto game = loadTournamentGame(99);
     ASSERT_NE(game, nullptr);

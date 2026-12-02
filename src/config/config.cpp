@@ -90,6 +90,8 @@ void validateSelfPlayWorld(const MctsConfig& m, bool det_written) {
         fail("training.mcts.gumbel_nonroot must be \"deterministic\" or \"puct\" (got \"" +
              m.gumbel_nonroot + "\")");
     }
+    // No upper bound on gumbel_m: the search caps it at |U|. 0 = auto.
+    // c_visit = 0 and c_scale = 0 are allowed (pi' = prior).
     if (m.gumbel_m < 0) {
         fail("training.mcts.gumbel_m must be >= 0 (0 = auto)");
     }

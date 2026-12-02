@@ -38,8 +38,14 @@ struct MctsConfig {
     /// for self-play (it never reads the net prior).
     std::string select = "puct";
     /// 0 = auto, min(16, max(1, sims/2)), capped at |U| (JT Q1).
+    /// No upper bound in validation: a value larger than sims or |U| is
+    /// allowed (accepted in PR #58) and is capped at the root option
+    /// count when the search runs.
     int gumbel_m = 0;
+    /// 0 is allowed (with c_scale = 0, or on its own): pi' = softmax(logits)
+    /// = the (split) prior. A useful ablation; not rejected.
     double gumbel_c_visit = 50.0;
+    /// 0 is allowed: sigma = 0, so pi' = the (split) prior.
     double gumbel_c_scale = 1.0;
     /// Self-play keeps Gumbel noise on (JT Q6).
     double gumbel_scale = 1.0;

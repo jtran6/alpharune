@@ -32,8 +32,13 @@
 /// default) plays the Sequential-Halving final action (`summary.chosen`)
 /// with no temperature; `gumbel_act=temperature` samples pi' instead. If
 /// the search leaves chosen = -1 (no world offered a searchable option) or
-/// the decision was not searched, the move is a uniform draw from the game
-/// rng over the engine's legal actions and the target is uniform.
+/// the decision was not searched, the target is uniform over the legal
+/// actions at the real state. The move under Gumbel with gumbel_act=sh is
+/// then a uniform integer draw over those legal actions, using the game
+/// rng. Under PUCT (and under Gumbel with gumbel_act=temperature) the same
+/// uniform target is then run through the temperature schedule: a
+/// uniform_real draw over equal weights before the drop, and the first
+/// legal action (first among equals) after the drop.
 
 #include "agents/determinizer_mode.h"
 #include "agents/ismcts_search.h"
@@ -148,9 +153,11 @@ std::vector<float> policyFromMass(const std::vector<double>& mass);
 /// Under Gumbel with gumbel_act=sh, a searched decision with a valid
 /// `summary.chosen` plays that live option. If the decision was not
 /// searched, or chosen is -1 (no world offered a searchable option), the
-/// pick is a uniform draw from `rng` over `legal`. Under PUCT, or Gumbel
-/// with gumbel_act=temperature, the existing temperature schedule is
-/// applied to `mass` (visits or pi').
+/// pick is a uniform integer draw, using `rng` (the game rng), over the
+/// legal actions at the real state. Under PUCT, or Gumbel with
+/// gumbel_act=temperature, the existing temperature schedule is applied
+/// to `mass` (visits or pi'): uniform_real over the (equal, if unsearched)
+/// weights before the drop, first among equals after it.
 size_t pickSelfPlayAction(const SelfPlayConfig& cfg, bool searched,
                           const SearchSummary& summary,
                           const std::vector<int>& live_action_ids,
