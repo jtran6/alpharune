@@ -30,18 +30,21 @@
 /// Wiring: see `buildAgent` in `src/main.cpp` (`mcts:sims=N`).
 
 #include "agent_interface.h"
-#include "agents/determinizer.h"
-#include "agents/ismcts_search.h"
+#include "agents/determinizer_mode.h"
+#include "agents/ismcts_search_options.h"
 #include "agents/search_agent_spec.h"
 #include "agents/search_summary.h"
-
-#include "open_spiel/algorithms/mcts.h"
 
 #include <cstdint>
 #include <memory>
 #include <random>
 #include <string>
 #include <vector>
+
+// The OpenSpiel evaluator is only held by shared_ptr here; the header
+// stays free of OpenSpiel/absl includes (riftbound_tests links only
+// riftbound_core and includes this header).
+namespace open_spiel::algorithms { class Evaluator; }
 
 namespace riftbound {
 
@@ -232,7 +235,8 @@ private:
 /// Build an ismcts / alpha / mcts seat from a parsed spec (shared by
 /// `riftbound`, `search_strength`, and `deck_explorer`). `model=PATH` loads
 /// a V3 checkpoint as the evaluator (LibTorch builds); a bad path throws
-/// with the path in the message.
+/// with the path in the message. `model_evaluator`, when set, is used
+/// instead of loading `spec.model` again (see loadSearchAgentModel).
 std::unique_ptr<AgentInterface> makeSearchAgent(
     const SearchAgentSpec& spec,
     const std::string& deck1,
@@ -240,7 +244,14 @@ std::unique_ptr<AgentInterface> makeSearchAgent(
     const std::string& registry,
     uint64_t engine_seed,
     uint64_t agent_seed,
-    MatchFormat format = MatchFormat::BestOf1);
+    MatchFormat format = MatchFormat::BestOf1,
+    std::shared_ptr<::open_spiel::algorithms::Evaluator> model_evaluator = nullptr);
+
+/// Load `spec.model` once (nullptr when the spec has no model=). Tools call
+/// this at startup so a bad checkpoint is a clear one-line error before any
+/// game starts, and share the evaluator across games and threads.
+std::shared_ptr<::open_spiel::algorithms::Evaluator>
+loadSearchAgentModel(const SearchAgentSpec& spec);
 
 /// Map a parsed ismcts/alpha spec onto search options. `gscale` defaults to
 /// 0 (agent-seat Q6) unless the spec set it. `root_player_keys` is true for
