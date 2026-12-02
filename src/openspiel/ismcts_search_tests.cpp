@@ -1538,44 +1538,84 @@ TEST(SearchAgentSpecParse, RejectsSelectAndGumbelKeysInTheWrongPlace) {
     rejects("alpha:select=gumbel,gscale=-1", "gscale must be >= 0");
 }
 
-/// QA's corrected alt construction (REPORT.md, altDraw in qa_sp59_f1.cpp):
-/// redraw hidden cards with WorldSampler::sample. After the Chosen-Champion
-/// pointer fix, the pointer follows a floating champion to its new object,
-/// as it does in every real truth, so the two positions are in the same
-/// information set. Returns 1 when a floating champion card left its old slot.
-int altDrawCorrected(GameState& g, PlayerId observer, const WorldSampler& drawer,
-                     std::mt19937_64& rng) {
-    const PlayerId opp = opponent(observer);
-    const GameObjectId champ = g.player(opp).chosen_champion;
+/// The opponent's Chosen Champion as `observer` sees it before a redraw:
+/// its object, its card def, and whether it is floating (identity known,
+/// slot not: in Hand, MainDeck or Facedown).
+struct FloatingChampion {
+    GameObjectId object = kInvalidId;
+    CardDefId def = kInvalidId;
     bool floating = false;
-    CardDefId cd = kInvalidId;
-    if (champ != kInvalidId && g.objectExists(champ)) {
-        const knowledge::GameKnowledgeView view(g, observer);
-        const CardKnowledge k = view.about(champ);
-        const ZoneType z = g.getObject(champ).zone.get();
-        floating = k.identity_known && !k.zone_confirmed &&
-                   (z == ZoneType::Hand || z == ZoneType::MainDeck ||
-                    z == ZoneType::FacedownZone);
-        cd = g.getObject(champ).card_def_id;
+};
+
+FloatingChampion floatingChampion(const GameState& g, PlayerId observer) {
+    FloatingChampion f;
+    const PlayerId opp = opponent(observer);
+    f.object = g.player(opp).chosen_champion;
+    if (f.object == kInvalidId || !g.objectExists(f.object)) return f;
+    const knowledge::GameKnowledgeView view(g, observer);
+    const CardKnowledge k = view.about(f.object);
+    const ZoneType z = g.getObject(f.object).zone.get();
+    f.floating = k.identity_known && !k.zone_confirmed &&
+                 (z == ZoneType::Hand || z == ZoneType::MainDeck ||
+                  z == ZoneType::FacedownZone);
+    f.def = g.getObject(f.object).card_def_id;
+    return f;
+}
+
+/// Counts of one corrected alt construction. `pointer_checks` is the number
+/// of redraws of a floating champion; `pointer_stale` is how many of them
+/// left `chosen_champion` on an object that no longer holds the champion
+/// card (the #60 bug: the card moved and the pointer did not follow).
+struct ChampionPointerCounts {
+    int moves = 0;
+    int pointer_checks = 0;
+    int pointer_stale = 0;
+};
+
+/// After a redraw that started from `before`, check that the opponent's
+/// Chosen Champion pointer still names an object holding the champion card.
+void checkChampionPointer(const GameState& g, PlayerId observer,
+                          const FloatingChampion& before, ChampionPointerCounts& c) {
+    if (!before.floating) return;
+    ++c.pointer_checks;
+    const GameObjectId now = g.player(opponent(observer)).chosen_champion;
+    if (now == kInvalidId || !g.objectExists(now) ||
+        g.getObject(now).card_def_id != before.def) {
+        ++c.pointer_stale;
     }
-    drawer.sample(g, observer, rng);
-    if (!floating) return 0;
     // The card moved if the original object no longer holds that def
     // (the pointer may have followed it).
-    if (!g.objectExists(champ) || g.getObject(champ).card_def_id != cd) return 1;
-    return 0;
+    if (!g.objectExists(before.object) ||
+        g.getObject(before.object).card_def_id != before.def) {
+        ++c.moves;
+    }
+}
+
+/// QA's corrected alt construction (REPORT.md, altDraw in qa_sp59_f1.cpp):
+/// redraw hidden cards with WorldSampler::sample. With the Chosen-Champion
+/// pointer fix (#60) the pointer follows a floating champion to its new
+/// object, as it does in every real truth, so the two positions are in the
+/// same information set. Without the fix the pointer is left on whatever
+/// card now sits in the old slot, which checkChampionPointer reports.
+void altDrawCorrected(GameState& g, PlayerId observer, const WorldSampler& drawer,
+                      std::mt19937_64& rng, ChampionPointerCounts& c) {
+    const FloatingChampion before = floatingChampion(g, observer);
+    drawer.sample(g, observer, rng);
+    checkChampionPointer(g, observer, before, c);
 }
 
 /// Worlds of a search of `root` as if the real position were a corrected
 /// alt draw T' (fixed `alt_seed`), then sampled as DeterminizedWorlds::make
 /// does. T' is built on each clone of the live root, never cloned itself
 /// (editHiddenInformation states cannot be cloned at some decisions).
+/// Both redraws (T' and the search world) check the champion pointer.
 struct CorrectedAltWorlds {
     const RiftboundState& root;
     PlayerId observer;
     const WorldSampler& drawer;
     uint64_t alt_seed;
-    int champ_moves = 0;
+    ChampionPointerCounts counts;
+    int champ_moves = 0;  // T' relocations, counted once per search
     bool counted = false;
 
     std::unique_ptr<RiftboundState> make(std::mt19937_64& rng) {
@@ -1586,10 +1626,19 @@ struct CorrectedAltWorlds {
         world->editHiddenInformation(
             [&](GameState& g) {
                 std::mt19937_64 a(alt_seed);
-                const int moved = altDrawCorrected(g, observer, drawer, a);
-                if (!counted) { champ_moves += moved; counted = true; }
+                const int moves_before = counts.moves;
+                altDrawCorrected(g, observer, drawer, a, counts);
+                if (!counted) {
+                    champ_moves += counts.moves - moves_before;
+                    counted = true;
+                }
                 std::mt19937_64 draw(draw_seed);
+                const FloatingChampion before = floatingChampion(g, observer);
                 drawer.sample(g, observer, draw);
+                ChampionPointerCounts ignore_moves;
+                checkChampionPointer(g, observer, before, ignore_moves);
+                counts.pointer_checks += ignore_moves.pointer_checks;
+                counts.pointer_stale += ignore_moves.pointer_stale;
             },
             reseed);
         return world;
@@ -1611,6 +1660,7 @@ TEST(SelfPlayV3HonestAndDeterministicTest, GumbelTeemoLeakUsesCorrectedChampionP
     opts.dirichlet_fraction = 0.0;
 
     int compared = 0, differ = 0, champ_moves = 0, decisions_all = 0;
+    int pointer_checks = 0, pointer_stale = 0;
     const int kMaxDecisions = 250;
     for (int game_seed : {11, 13, 17, 19, 23}) {
         if (champ_moves > 0 && compared > 10) break;
@@ -1640,11 +1690,13 @@ TEST(SelfPlayV3HonestAndDeterministicTest, GumbelTeemoLeakUsesCorrectedChampionP
                 const SearchSummary truth = search.step(
                     [&]() { return worlds.make(rb, pid, search.rng()); }, live);
 
-                CorrectedAltWorlds alt{rb, pid, drawer, 0xC0FFEEULL ^ seed};
+                CorrectedAltWorlds alt{rb, pid, drawer, 0xC0FFEEULL ^ seed, {}, 0, false};
                 IsMctsSearch alt_search(seed, ev, opts);
                 const SearchSummary variant = alt_search.step(
                     [&]() { return alt.make(alt_search.rng()); }, live);
                 champ_moves += alt.champ_moves;
+                pointer_checks += alt.counts.pointer_checks;
+                pointer_stale += alt.counts.pointer_stale;
 
                 ++compared;
                 if (truth.chosen != variant.chosen ||
@@ -1682,9 +1734,17 @@ TEST(SelfPlayV3HonestAndDeterministicTest, GumbelTeemoLeakUsesCorrectedChampionP
                          << " Gumbel Teemo searches changed after a corrected alt draw";
     EXPECT_GT(champ_moves, 0)
         << "expected the Teemo champion to float and be relocated at least once";
+    // The #60 property itself: every redraw of a floating champion leaves
+    // chosen_champion on an object that holds the champion card.
+    EXPECT_GT(pointer_checks, 0);
+    EXPECT_EQ(pointer_stale, 0)
+        << pointer_stale << " of " << pointer_checks
+        << " floating-champion redraws left a stale Chosen Champion pointer";
     std::cout << "[ S3 Gumbel Teemo leak (corrected champion pointer): " << compared
               << " searches compared, " << differ << " differ, " << champ_moves
-              << " floating-champion relocations, " << decisions_all << " decisions ]\n";
+              << " floating-champion relocations, " << pointer_checks
+              << " pointer checks, " << pointer_stale << " stale, " << decisions_all
+              << " decisions ]\n";
 }
 
 }  // namespace riftbound::test::ismcts_search
