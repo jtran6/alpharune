@@ -465,21 +465,69 @@ TEST(TrainerV3PolicyMaskTest, UniformTargetTuplesAreLeftOutOfThePolicyLoss) {
     {
         torch::manual_seed(7);
         training::TrainerV3 trainer(smallModel(), cfg);
-        const auto [p, v, tot] = trainer.step({skipped, skipped, skipped});
-        EXPECT_EQ(p, 0.0f) << "an all-uniform-target batch must not train the policy";
-        EXPECT_TRUE(std::isfinite(v));
-        EXPECT_GT(v, 0.0f);
-        EXPECT_TRUE(std::isfinite(tot));
+        const auto st = trainer.step({skipped, skipped, skipped});
+        EXPECT_EQ(st.policy_loss, 0.0f)
+            << "an all-uniform-target batch must not train the policy";
+        EXPECT_TRUE(std::isfinite(st.value_loss));
+        EXPECT_GT(st.value_loss, 0.0f);
+        EXPECT_TRUE(std::isfinite(st.total_loss));
+        EXPECT_EQ(st.n_policy_rows, 0);
+        EXPECT_FLOAT_EQ(st.masked_fraction, 1.0f);
     }
     {
         torch::manual_seed(7);
         training::TrainerV3 trainer(smallModel(), cfg);
-        const auto [p, v, tot] = trainer.step({kept, skipped, kept});
-        EXPECT_GT(p, 0.0f);
-        EXPECT_TRUE(std::isfinite(p));
-        EXPECT_TRUE(std::isfinite(v));
-        EXPECT_TRUE(std::isfinite(tot));
+        const auto st = trainer.step({kept, skipped, kept});
+        EXPECT_GT(st.policy_loss, 0.0f);
+        EXPECT_TRUE(std::isfinite(st.policy_loss));
+        EXPECT_TRUE(std::isfinite(st.value_loss));
+        EXPECT_TRUE(std::isfinite(st.total_loss));
+        EXPECT_EQ(st.n_policy_rows, 2);
+        EXPECT_FLOAT_EQ(st.masked_fraction, 1.0f / 3.0f);
     }
+}
+
+// torch::where backprops through both branches, so an all-masked policy
+// mean of the form where(keep_sum>0, sum/keep_sum, 0) still evaluates
+// 0/0 on the backward of the unused branch and writes NaNs into the
+// weights. This test takes one AdamW step on a fully skipped batch and
+// requires every parameter and gradient to stay finite.
+TEST(TrainerV3PolicyMaskTest, AnAllMaskedBatchKeepsFiniteParametersAndGradients) {
+    training::TrainerConfig cfg;
+    cfg.entropy_coef = 0.02;  // exercise the entropy mean as well
+
+    auto skipped = [] {
+        training::ReplaySample s;
+        s.flat_state.assign(static_cast<size_t>(ml::kStateFeatureDim), 0.0f);
+        s.legal_actions = {0, 1, 2};
+        s.policy_over_legal = {0.5f, 0.3f, 0.2f};
+        s.value = 1.0f;
+        s.skip_policy = true;
+        return s;
+    }();
+
+    torch::manual_seed(7);
+    training::TrainerV3 trainer(smallModel(), cfg);
+    const auto st = trainer.step({skipped, skipped, skipped});
+    EXPECT_EQ(st.policy_loss, 0.0f);
+    EXPECT_TRUE(std::isfinite(st.policy_loss));
+    EXPECT_TRUE(std::isfinite(st.value_loss));
+    EXPECT_TRUE(std::isfinite(st.total_loss));
+    EXPECT_EQ(st.n_policy_rows, 0);
+    EXPECT_FLOAT_EQ(st.masked_fraction, 1.0f);
+
+    int n_params = 0;
+    for (const auto& param : trainer.model()->parameters()) {
+        ++n_params;
+        ASSERT_TRUE(param.defined());
+        EXPECT_TRUE(torch::all(torch::isfinite(param)).item<bool>())
+            << "parameter is not finite after an all-masked step";
+        ASSERT_TRUE(param.grad().defined())
+            << "parameter has no gradient after an all-masked step";
+        EXPECT_TRUE(torch::all(torch::isfinite(param.grad())).item<bool>())
+            << "gradient is not finite after an all-masked step";
+    }
+    EXPECT_GT(n_params, 0);
 }
 
 }  // namespace riftbound::test::self_play_v3

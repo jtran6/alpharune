@@ -20,10 +20,20 @@
 
 #include <memory>
 #include <string>
-#include <tuple>
 #include <vector>
 
 namespace riftbound::training {
+
+/// One AdamW step. Policy and entropy are means over the unmasked
+/// (`!skip_policy`) rows; `n_policy_rows` is that count and
+/// `masked_fraction` is the skipped fraction of the batch.
+struct TrainerStepStats {
+    float policy_loss = 0.0f;
+    float value_loss = 0.0f;
+    float total_loss = 0.0f;
+    int n_policy_rows = 0;
+    float masked_fraction = 0.0f;
+};
 
 class TrainerV3 {
 public:
@@ -31,8 +41,7 @@ public:
               const TrainerConfig& cfg,
               torch::Device device = torch::kCPU);
 
-    /// Returns (policy_loss, value_loss, total_loss).
-    std::tuple<float, float, float> step(const std::vector<ReplaySample>& batch);
+    TrainerStepStats step(const std::vector<ReplaySample>& batch);
 
     void save(const std::string& path);
     void load(const std::string& path);

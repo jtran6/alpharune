@@ -434,12 +434,16 @@ int runConfigTraining(const ::riftbound::config::Config& cfg) {
 
         const auto t_tr_start = std::chrono::steady_clock::now();
         double sum_pl = 0, sum_vl = 0, sum_tl = 0;
+        double sum_policy_rows = 0, sum_masked_frac = 0, sum_batch = 0;
         for (int s = 0; s < t.train_steps_per_iter; ++s) {
             auto batch = buffer.sample(static_cast<size_t>(t.batch_size), rng);
-            auto [pl, vl, tl] = trainer.step(batch);
-            sum_pl += pl;
-            sum_vl += vl;
-            sum_tl += tl;
+            const auto st = trainer.step(batch);
+            sum_pl += st.policy_loss;
+            sum_vl += st.value_loss;
+            sum_tl += st.total_loss;
+            sum_policy_rows += st.n_policy_rows;
+            sum_masked_frac += st.masked_fraction;
+            sum_batch += static_cast<double>(batch.size());
         }
         const auto tr_secs = std::chrono::duration<double>(
                                  std::chrono::steady_clock::now() - t_tr_start)
@@ -450,6 +454,9 @@ int runConfigTraining(const ::riftbound::config::Config& cfg) {
                       << "loss policy=" << (sum_pl / n)
                       << " value=" << (sum_vl / n)
                       << " total=" << (sum_tl / n)
+                      << "  n_policy_rows=" << (sum_policy_rows / n)
+                      << "/" << (sum_batch / n)
+                      << " mask=" << (sum_masked_frac / n)
                       << "  (" << tr_secs << "s)\n";
         }
 
