@@ -307,6 +307,8 @@ int runConfigTraining(const ::riftbound::config::Config& cfg) {
         sp_cfg.gumbel_nonroot = parseGumbelNonRoot(t.mcts.gumbel_nonroot);
         sp_cfg.gumbel_act = parseGumbelAct(t.mcts.gumbel_act);
         sp_cfg.policy_target = resolvePolicyTarget(sp_cfg.select, t.mcts.policy_target);
+        sp_cfg.mask_uniform_policy = resolvePolicyMask(sp_cfg.select, t.mcts.policy_mask);
+        trainer.setMaskUniformPolicy(sp_cfg.mask_uniform_policy);
         if (sp_cfg.select == SelectionPolicy::Gumbel) {
             sp_cfg.dirichlet_fraction = 0.0;
         }
@@ -352,7 +354,9 @@ int runConfigTraining(const ::riftbound::config::Config& cfg) {
                       << (sp_cfg.world == SelfPlayWorld::Perfect ? "(none)" : t.mcts.det)
                       << "  det_region=" << t.mcts.det_region
                       << "  check_worlds=" << (sp_cfg.check_worlds ? "on" : "off")
-                      << "  target=" << toString(sp_cfg.policy_target) << "\n";
+                      << "  target=" << toString(sp_cfg.policy_target);
+            if (sp_cfg.mask_uniform_policy) std::cout << "  policy_mask=on";
+            std::cout << "\n";
             if (sp_cfg.select == SelectionPolicy::Gumbel) {
                 std::cout << "  dirichlet_* ignored under select=gumbel (Gumbel root noise)\n";
                 if (sp_cfg.gumbel_act == GumbelAct::SH) {
@@ -419,7 +423,7 @@ int runConfigTraining(const ::riftbound::config::Config& cfg) {
             std::cout << "  world checks: " << agg.worlds_checked << " worlds, "
                       << agg.world_check_violations << " violations\n";
         }
-        if (agg.uniform_target_tuples > 0 || agg.tuples_added > 0) {
+        if (sp_cfg.mask_uniform_policy) {
             std::cout << "  policy mask: " << agg.uniform_target_tuples << "/"
                       << agg.tuples_added
                       << " tuples skipped (uniform target, unsearched or chosen=-1)\n";
@@ -453,11 +457,13 @@ int runConfigTraining(const ::riftbound::config::Config& cfg) {
             std::cout << "  train:     " << t.train_steps_per_iter << " steps, "
                       << "loss policy=" << (sum_pl / n)
                       << " value=" << (sum_vl / n)
-                      << " total=" << (sum_tl / n)
-                      << "  n_policy_rows=" << (sum_policy_rows / n)
-                      << "/" << (sum_batch / n)
-                      << " mask=" << (sum_masked_frac / n)
-                      << "  (" << tr_secs << "s)\n";
+                      << " total=" << (sum_tl / n);
+            if (trainer.maskUniformPolicy()) {
+                std::cout << "  n_policy_rows=" << (sum_policy_rows / n)
+                          << "/" << (sum_batch / n)
+                          << " mask=" << (sum_masked_frac / n);
+            }
+            std::cout << "  (" << tr_secs << "s)\n";
         }
 
         if (gate_enabled && !bootstrap_ended_at_iter.has_value() && is_bootstrap &&

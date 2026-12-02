@@ -759,8 +759,35 @@ TEST(SelfPlayV3HonestAndDeterministicTest, HeuristicGumbelGameIsHonestAndRepeata
         EXPECT_EQ(a.samples[i].skip_policy, b.samples[i].skip_policy) << "tuple " << i;
         EXPECT_EQ(a.samples[i].value, b.samples[i].value) << "tuple " << i;
     }
+    // S2 mask setting: off (the SelfPlayConfig default) marks nothing; on
+    // marks exactly the forced / unsearched / chosen=-1 tuples and changes
+    // nothing else about the game.
+    int marked = 0;
+    for (const auto& s : a.samples) EXPECT_FALSE(s.skip_policy);
+    {
+        training::SelfPlayConfig on_cfg = cfg;
+        on_cfg.mask_uniform_policy = true;
+        const training::SelfPlayWorker on_worker(dbOf(*game), on_cfg);
+        std::mt19937 rng(424242);
+        const training::SelfPlayGameRecord c =
+            on_worker.playGame(*game, std::make_shared<training::HeuristicValueEvaluator>(), rng);
+        ASSERT_EQ(c.samples.size(), a.samples.size());
+        EXPECT_EQ(c.actions_played, a.actions_played);
+        for (size_t i = 0; i < c.samples.size(); ++i) {
+            EXPECT_EQ(c.samples[i].flat_state, a.samples[i].flat_state) << "tuple " << i;
+            EXPECT_EQ(c.samples[i].policy_over_legal, a.samples[i].policy_over_legal)
+                << "tuple " << i;
+            EXPECT_EQ(c.samples[i].value, a.samples[i].value) << "tuple " << i;
+            if (c.samples[i].skip_policy) ++marked;
+        }
+        EXPECT_GT(marked, 0);
+        // Every unsearched tuple is marked; a searched one only on chosen=-1.
+        EXPECT_GE(marked, c.decisions - c.searched_decisions);
+        EXPECT_LE(marked, c.decisions);
+    }
     std::cout << "[ self-play (heuristic Gumbel, target=improved, act=sh, sims=8): "
               << a.decisions << " decisions, " << a.searched_decisions << " searched, "
+              << marked << " masked with policy_mask=on, "
               << a.worlds_checked << " worlds checked, " << a.world_check_violations
               << " violations, exit=" << a.exit_reason << " ]\n";
 }

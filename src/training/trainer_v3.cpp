@@ -89,7 +89,7 @@ TrainerV3::step(const std::vector<ReplaySample>& batch) {
         float* kd = policy_keep.data_ptr<float>();
         for (int i = 0; i < B; ++i) {
             vd[i] = batch[i].value;
-            kd[i] = batch[i].skip_policy ? 0.0f : 1.0f;
+            kd[i] = (cfg_.mask_uniform_policy && batch[i].skip_policy) ? 0.0f : 1.0f;
         }
     }
 
@@ -110,19 +110,23 @@ TrainerV3::step(const std::vector<ReplaySample>& batch) {
     auto contributions = torch::where(target > 0, target * log_probs,
                                        torch::zeros_like(log_probs));
     auto row_policy = -contributions.sum(/*dim=*/1);
-    // Keep the denominator at least 1 so an all-masked batch is a
+    const bool mask = cfg_.mask_uniform_policy;
+    // Mask on: keep the denominator at least 1 so an all-masked batch is a
     // well-defined 0/1 = 0. torch::where(keep_sum>0, sum/keep_sum, 0)
     // still backprops through sum/keep_sum, which is 0/0 = NaN.
-    auto keep_sum = policy_keep.sum();
-    auto denom = keep_sum.clamp_min(1);
-    auto policy_loss = (row_policy * policy_keep).sum() / denom;
+    // Mask off: the pre-S2 mean over every row, op for op.
+    torch::Tensor denom;
+    if (mask) denom = policy_keep.sum().clamp_min(1);
+    auto policy_loss = mask ? (row_policy * policy_keep).sum() / denom
+                            : row_policy.mean();
 
     torch::Tensor entropy_term;
     if (cfg_.entropy_coef != 0.0) {
         auto safe_log = log_probs.masked_fill(~valid, 0.0);
         auto probs = torch::exp(log_probs).masked_fill(~valid, 0.0);
         auto row_entropy = -(probs * safe_log).sum(/*dim=*/1);
-        auto model_entropy = (row_entropy * policy_keep).sum() / denom;
+        auto model_entropy = mask ? (row_entropy * policy_keep).sum() / denom
+                                  : row_entropy.mean();
         entropy_term = -static_cast<float>(cfg_.entropy_coef) * model_entropy;
     } else {
         entropy_term = torch::zeros({}, masked.options());
@@ -145,7 +149,7 @@ TrainerV3::step(const std::vector<ReplaySample>& batch) {
     stats.total_loss = total_loss.item<float>();
     stats.n_policy_rows = 0;
     for (const auto& sample : batch) {
-        if (!sample.skip_policy) ++stats.n_policy_rows;
+        if (!mask || !sample.skip_policy) ++stats.n_policy_rows;
     }
     stats.masked_fraction = static_cast<float>(B - stats.n_policy_rows) /
                             static_cast<float>(B);

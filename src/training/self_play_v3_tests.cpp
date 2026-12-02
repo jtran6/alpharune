@@ -449,6 +449,7 @@ TEST(ConfigParseTest, NegativeGumbelMIsRejected) {
 TEST(TrainerV3PolicyMaskTest, UniformTargetTuplesAreLeftOutOfThePolicyLoss) {
     training::TrainerConfig cfg;
     cfg.entropy_coef = 0.0;
+    cfg.mask_uniform_policy = true;
 
     auto make_sample = [](bool skip) {
         training::ReplaySample s;
@@ -495,6 +496,7 @@ TEST(TrainerV3PolicyMaskTest, UniformTargetTuplesAreLeftOutOfThePolicyLoss) {
 TEST(TrainerV3PolicyMaskTest, AnAllMaskedBatchKeepsFiniteParametersAndGradients) {
     training::TrainerConfig cfg;
     cfg.entropy_coef = 0.02;  // exercise the entropy mean as well
+    cfg.mask_uniform_policy = true;
 
     auto skipped = [] {
         training::ReplaySample s;
@@ -528,6 +530,130 @@ TEST(TrainerV3PolicyMaskTest, AnAllMaskedBatchKeepsFiniteParametersAndGradients)
             << "gradient is not finite after an all-masked step";
     }
     EXPECT_GT(n_params, 0);
+}
+
+namespace {
+
+/// Three rows with distinct, non-uniform targets over three actions, so a
+/// masked row carries a nonzero cross-entropy (unlike a forced row).
+std::vector<training::ReplaySample> mixedMaskBatch(bool mark) {
+    std::vector<training::ReplaySample> batch;
+    const std::vector<std::vector<float>> targets = {
+        {0.7f, 0.2f, 0.1f}, {0.1f, 0.1f, 0.8f}, {0.3f, 0.4f, 0.3f}};
+    for (size_t r = 0; r < targets.size(); ++r) {
+        training::ReplaySample s;
+        s.flat_state.assign(static_cast<size_t>(ml::kStateFeatureDim), 0.0f);
+        s.flat_state[r] = 1.0f;  // distinct rows
+        s.legal_actions = {0, 1, 2};
+        s.policy_over_legal = targets[r];
+        s.value = r == 0 ? 1.0f : -0.5f;
+        s.skip_policy = mark && r == 1;
+        batch.push_back(std::move(s));
+    }
+    return batch;
+}
+
+/// Policy loss of each row alone, from the same initial weights.
+std::vector<float> perRowPolicyLoss(const training::TrainerConfig& cfg,
+                                    const std::vector<training::ReplaySample>& batch) {
+    std::vector<float> out;
+    for (const auto& s : batch) {
+        training::TrainerConfig one = cfg;
+        one.mask_uniform_policy = false;
+        torch::manual_seed(7);
+        training::TrainerV3 trainer(smallModel(), one);
+        auto row = s;
+        row.skip_policy = false;
+        out.push_back(trainer.step({row}).policy_loss);
+    }
+    return out;
+}
+
+std::vector<torch::Tensor> paramsOf(training::TrainerV3& t) {
+    std::vector<torch::Tensor> out;
+    for (const auto& p : t.model()->parameters()) out.push_back(p.detach().clone());
+    return out;
+}
+
+}  // namespace
+
+// Mask off (the default): skip_policy is ignored and the step is the
+// pre-S2 one, op for op: a batch with marked rows trains bit-identically
+// to the same batch unmarked, and the policy loss is the mean over all
+// rows.
+TEST(TrainerV3PolicyMaskTest, MaskOffIsThePreS2LossAndIgnoresSkipPolicy) {
+    training::TrainerConfig cfg;
+    cfg.entropy_coef = 0.02;
+    ASSERT_FALSE(cfg.mask_uniform_policy) << "the mask must default to off";
+
+    torch::manual_seed(7);
+    training::TrainerV3 marked(smallModel(), cfg);
+    const auto sm = marked.step(mixedMaskBatch(/*mark=*/true));
+    torch::manual_seed(7);
+    training::TrainerV3 unmarked(smallModel(), cfg);
+    const auto su = unmarked.step(mixedMaskBatch(/*mark=*/false));
+
+    EXPECT_EQ(sm.policy_loss, su.policy_loss);
+    EXPECT_EQ(sm.value_loss, su.value_loss);
+    EXPECT_EQ(sm.total_loss, su.total_loss);
+    EXPECT_EQ(sm.n_policy_rows, 3);
+    EXPECT_EQ(sm.masked_fraction, 0.0f);
+    const auto pm = paramsOf(marked);
+    const auto pu = paramsOf(unmarked);
+    ASSERT_EQ(pm.size(), pu.size());
+    for (size_t i = 0; i < pm.size(); ++i) {
+        EXPECT_TRUE(torch::equal(pm[i], pu[i])) << "parameter " << i << " differs";
+    }
+
+    const auto rows = perRowPolicyLoss(cfg, mixedMaskBatch(true));
+    const float mean_all = (rows[0] + rows[1] + rows[2]) / 3.0f;
+    EXPECT_NEAR(sm.policy_loss, mean_all, 1e-5f);
+    EXPECT_GT(rows[1], 0.0f) << "the marked row must carry policy loss for this test";
+}
+
+// Mask on: the marked row leaves the policy mean, which is then over the
+// two kept rows; value MSE still uses every row.
+TEST(TrainerV3PolicyMaskTest, MaskOnAveragesOnlyTheKeptRows) {
+    training::TrainerConfig cfg;
+    cfg.entropy_coef = 0.0;
+    cfg.mask_uniform_policy = true;
+
+    torch::manual_seed(7);
+    training::TrainerV3 on(smallModel(), cfg);
+    const auto s_on = on.step(mixedMaskBatch(true));
+    training::TrainerConfig off_cfg = cfg;
+    off_cfg.mask_uniform_policy = false;
+    torch::manual_seed(7);
+    training::TrainerV3 off(smallModel(), off_cfg);
+    const auto s_off = off.step(mixedMaskBatch(true));
+
+    const auto rows = perRowPolicyLoss(cfg, mixedMaskBatch(true));
+    EXPECT_NEAR(s_on.policy_loss, (rows[0] + rows[2]) / 2.0f, 1e-5f);
+    EXPECT_NEAR(s_off.policy_loss, (rows[0] + rows[1] + rows[2]) / 3.0f, 1e-5f);
+    EXPECT_NE(s_on.policy_loss, s_off.policy_loss);
+    EXPECT_EQ(s_on.value_loss, s_off.value_loss) << "value MSE uses every row either way";
+    EXPECT_EQ(s_on.n_policy_rows, 2);
+    EXPECT_FLOAT_EQ(s_on.masked_fraction, 1.0f / 3.0f);
+}
+
+TEST(ConfigParseTest, PolicyMaskDefaultsToAutoAndResolvesOnOnlyUnderGumbel) {
+    const auto cfg = config::parseConfig(repoRoot() + "/configs/smoke_miss_fortune_v3.json");
+    EXPECT_EQ(cfg.training->mcts.policy_mask, "auto");
+    EXPECT_FALSE(training::resolvePolicyMask(SelectionPolicy::PUCT, "auto"));
+    EXPECT_TRUE(training::resolvePolicyMask(SelectionPolicy::Gumbel, "auto"));
+    EXPECT_TRUE(training::resolvePolicyMask(SelectionPolicy::PUCT, "on"));
+    EXPECT_FALSE(training::resolvePolicyMask(SelectionPolicy::Gumbel, "off"));
+    EXPECT_THROW(training::resolvePolicyMask(SelectionPolicy::Gumbel, "yes"),
+                 std::invalid_argument);
+    EXPECT_FALSE(training::SelfPlayConfig{}.mask_uniform_policy);
+
+    const auto on = writePatchedSmoke(
+        [](nlohmann::json& j) { j["training"]["mcts"]["policy_mask"] = "on"; }, "mask-on.json");
+    EXPECT_EQ(config::parseConfig(on).training->mcts.policy_mask, "on");
+    const auto bad = writePatchedSmoke(
+        [](nlohmann::json& j) { j["training"]["mcts"]["policy_mask"] = "maybe"; },
+        "mask-bad.json");
+    EXPECT_THROW(config::parseConfig(bad), config::ConfigError);
 }
 
 }  // namespace riftbound::test::self_play_v3

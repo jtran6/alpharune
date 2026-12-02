@@ -87,6 +87,9 @@ PolicyTarget parsePolicyTarget(const std::string& text);
 /// Throws std::invalid_argument on a bad string, or if "improved" is
 /// asked of a non-Gumbel search.
 PolicyTarget resolvePolicyTarget(SelectionPolicy select, const std::string& text);
+/// training.mcts.policy_mask: "auto" is on exactly under select=gumbel;
+/// "on" / "off" force it. Throws std::invalid_argument otherwise.
+bool resolvePolicyMask(SelectionPolicy select, const std::string& text);
 
 /// "sh" / "temperature".
 const char* toString(GumbelAct act);
@@ -136,6 +139,11 @@ struct SelfPlayConfig {
     GumbelNonRoot gumbel_nonroot = GumbelNonRoot::Deterministic;
     PolicyTarget policy_target = PolicyTarget::Visits;
     GumbelAct gumbel_act = GumbelAct::SH;
+    /// S2: mark forced / unsearched / chosen=-1 tuples `skip_policy` (the
+    /// trainer drops their policy loss when its mask is on). Off (default)
+    /// leaves every tuple unmarked, as before S2. resolvePolicyMask turns
+    /// it on under Gumbel.
+    bool mask_uniform_policy = false;
 };
 
 /// Index into `legal` of live option `chosen`, or `legal.size()` if `chosen`
