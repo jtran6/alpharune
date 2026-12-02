@@ -1537,3 +1537,154 @@ TEST(SearchAgentSpecParse, RejectsSelectAndGumbelKeysInTheWrongPlace) {
     rejects("ismcts:sims=8,model=/tmp/x.pt", "model= applies only");
     rejects("alpha:select=gumbel,gscale=-1", "gscale must be >= 0");
 }
+
+/// QA's corrected alt construction (REPORT.md, altDraw in qa_sp59_f1.cpp):
+/// redraw hidden cards with WorldSampler::sample. After the Chosen-Champion
+/// pointer fix, the pointer follows a floating champion to its new object,
+/// as it does in every real truth, so the two positions are in the same
+/// information set. Returns 1 when a floating champion card left its old slot.
+int altDrawCorrected(GameState& g, PlayerId observer, const WorldSampler& drawer,
+                     std::mt19937_64& rng) {
+    const PlayerId opp = opponent(observer);
+    const GameObjectId champ = g.player(opp).chosen_champion;
+    bool floating = false;
+    CardDefId cd = kInvalidId;
+    if (champ != kInvalidId && g.objectExists(champ)) {
+        const knowledge::GameKnowledgeView view(g, observer);
+        const CardKnowledge k = view.about(champ);
+        const ZoneType z = g.getObject(champ).zone.get();
+        floating = k.identity_known && !k.zone_confirmed &&
+                   (z == ZoneType::Hand || z == ZoneType::MainDeck ||
+                    z == ZoneType::FacedownZone);
+        cd = g.getObject(champ).card_def_id;
+    }
+    drawer.sample(g, observer, rng);
+    if (!floating) return 0;
+    // The card moved if the original object no longer holds that def
+    // (the pointer may have followed it).
+    if (!g.objectExists(champ) || g.getObject(champ).card_def_id != cd) return 1;
+    return 0;
+}
+
+/// Worlds of a search of `root` as if the real position were a corrected
+/// alt draw T' (fixed `alt_seed`), then sampled as DeterminizedWorlds::make
+/// does. T' is built on each clone of the live root, never cloned itself
+/// (editHiddenInformation states cannot be cloned at some decisions).
+struct CorrectedAltWorlds {
+    const RiftboundState& root;
+    PlayerId observer;
+    const WorldSampler& drawer;
+    uint64_t alt_seed;
+    int champ_moves = 0;
+    bool counted = false;
+
+    std::unique_ptr<RiftboundState> make(std::mt19937_64& rng) {
+        std::unique_ptr<RiftboundState> world(
+            static_cast<RiftboundState*>(root.Clone().release()));
+        const uint64_t draw_seed = rng();
+        const uint64_t reseed = rng();
+        world->editHiddenInformation(
+            [&](GameState& g) {
+                std::mt19937_64 a(alt_seed);
+                const int moved = altDrawCorrected(g, observer, drawer, a);
+                if (!counted) { champ_moves += moved; counted = true; }
+                std::mt19937_64 draw(draw_seed);
+                drawer.sample(g, observer, draw);
+            },
+            reseed);
+        return world;
+    }
+};
+
+TEST(SelfPlayV3HonestAndDeterministicTest, GumbelTeemoLeakUsesCorrectedChampionPointer) {
+    // P1 Fiora vs P2 Teemo: Teemo's champion can return to hand and become
+    // a floating (identity known, slot not) Chosen Champion. The self-play
+    // Gumbel leak test of spec §6.1, built QA's corrected way.
+    const std::string d1 = repoRoot() + "/decks/fiora.txt";
+    const std::string d2 = repoRoot() + "/decks/teemo.txt";
+    auto ev = std::make_shared<training::HeuristicValueEvaluator>();
+    IsMctsSearchOptions opts;
+    opts.policy = SelectionPolicy::Gumbel;
+    opts.max_simulations = 8;
+    opts.gumbel_scale = 1.0;
+    opts.root_player_keys = true;
+    opts.dirichlet_fraction = 0.0;
+
+    int compared = 0, differ = 0, champ_moves = 0, decisions_all = 0;
+    const int kMaxDecisions = 250;
+    for (int game_seed : {11, 13, 17, 19, 23}) {
+        if (champ_moves > 0 && compared > 10) break;
+        auto game = ::open_spiel::LoadGame("riftbound(deck1=" + d1 + ",deck2=" + d2 +
+                                          ",seed=" + std::to_string(game_seed) + ")");
+        ASSERT_NE(game, nullptr);
+        const CardDB& db = dbOf(*game);
+        const WorldSampler drawer(db, DeckPriorIndex::shared(db, 0, "ALL", {tournamentRoot()}));
+        ASSERT_EQ(drawer.mode(), DeterminizerMode::Weighted);
+
+        auto state = game->NewInitialState();
+        int decisions = 0;
+        while (!state->IsTerminal() && decisions < kMaxDecisions) {
+            const auto legal = state->LegalActions();
+            if (legal.empty()) break;
+            const auto& rb = rbOf(*state);
+            const std::vector<Intent> live = rb.legalIntents();
+            const bool searchable = legal.size() > 1 && live.size() > 1 &&
+                                    !rb.engineState().battlefields.empty();
+            int pick = 0;
+            if (searchable) {
+                const PlayerId pid = pidOf(state->CurrentPlayer());
+                const uint64_t seed = 424242 + static_cast<uint64_t>(game_seed) * 1000 +
+                                      static_cast<uint64_t>(decisions) * 17;
+                DeterminizedWorlds worlds(&drawer, /*check=*/true);
+                IsMctsSearch search(seed, ev, opts);
+                const SearchSummary truth = search.step(
+                    [&]() { return worlds.make(rb, pid, search.rng()); }, live);
+
+                CorrectedAltWorlds alt{rb, pid, drawer, 0xC0FFEEULL ^ seed};
+                IsMctsSearch alt_search(seed, ev, opts);
+                const SearchSummary variant = alt_search.step(
+                    [&]() { return alt.make(alt_search.rng()); }, live);
+                champ_moves += alt.champ_moves;
+
+                ++compared;
+                if (truth.chosen != variant.chosen ||
+                    truth.improved_policy != variant.improved_policy ||
+                    truth.visits != variant.visits ||
+                    truth.completed_q != variant.completed_q ||
+                    truth.considered != variant.considered ||
+                    truth.gumbel != variant.gumbel) {
+                    ++differ;
+                }
+                EXPECT_EQ(worlds.violations(), 0);
+                if (!truth.improved_policy.empty()) {
+                    double sum = 0;
+                    for (double p : truth.improved_policy) sum += p;
+                    EXPECT_NEAR(sum, 1.0, 1e-9);
+                }
+                pick = 0;
+                const auto ids = ::riftbound::openspiel::actionIds(live, rb.engineState());
+                if (truth.chosen >= 0 && static_cast<size_t>(truth.chosen) < ids.size()) {
+                    const auto it = std::lower_bound(
+                        legal.begin(), legal.end(),
+                        static_cast<::open_spiel::Action>(ids[truth.chosen]));
+                    if (it != legal.end() && *it == ids[truth.chosen])
+                        pick = static_cast<int>(it - legal.begin());
+                }
+            }
+            state->ApplyAction(legal[static_cast<size_t>(pick)]);
+            ++decisions;
+        }
+        decisions_all += decisions;
+    }
+
+    EXPECT_GT(compared, 10);
+    EXPECT_EQ(differ, 0) << differ << " of " << compared
+                         << " Gumbel Teemo searches changed after a corrected alt draw";
+    EXPECT_GT(champ_moves, 0)
+        << "expected the Teemo champion to float and be relocated at least once";
+    std::cout << "[ S3 Gumbel Teemo leak (corrected champion pointer): " << compared
+              << " searches compared, " << differ << " differ, " << champ_moves
+              << " floating-champion relocations, " << decisions_all << " decisions ]\n";
+}
+
+}  // namespace riftbound::test::ismcts_search
