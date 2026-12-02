@@ -182,6 +182,8 @@ struct SelfPlayStats {
     /// Sampled worlds verified (check_worlds) and the ones that failed.
     int64_t worlds_checked = 0;
     int64_t world_check_violations = 0;
+    /// Tuples whose policy target is the uniform fallback (skip_policy).
+    int64_t uniform_target_tuples = 0;
 };
 
 /// One game's record. `samples[i].value` is already backfilled.

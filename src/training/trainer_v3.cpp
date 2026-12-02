@@ -83,15 +83,21 @@ TrainerV3::step(const std::vector<ReplaySample>& batch) {
     }
 
     auto value_target = torch::empty({B, 1}, torch::TensorOptions().dtype(torch::kFloat));
+    auto policy_keep = torch::empty({B}, torch::TensorOptions().dtype(torch::kFloat));
     {
         float* vd = value_target.data_ptr<float>();
-        for (int i = 0; i < B; ++i) vd[i] = batch[i].value;
+        float* kd = policy_keep.data_ptr<float>();
+        for (int i = 0; i < B; ++i) {
+            vd[i] = batch[i].value;
+            kd[i] = batch[i].skip_policy ? 0.0f : 1.0f;
+        }
     }
 
     index = index.to(device_);
     target = target.to(device_);
     valid = valid.to(device_);
     value_target = value_target.to(device_);
+    policy_keep = policy_keep.to(device_);
 
     model_->train();
     auto out = model_->forward(x);
@@ -103,13 +109,20 @@ TrainerV3::step(const std::vector<ReplaySample>& batch) {
     auto log_probs = torch::log_softmax(masked, /*dim=*/1);
     auto contributions = torch::where(target > 0, target * log_probs,
                                        torch::zeros_like(log_probs));
-    auto policy_loss = -contributions.sum(/*dim=*/1).mean();
+    auto row_policy = -contributions.sum(/*dim=*/1);
+    auto keep_sum = policy_keep.sum();
+    auto policy_loss = torch::where(
+        keep_sum > 0, (row_policy * policy_keep).sum() / keep_sum,
+        torch::zeros({}, row_policy.options()));
 
     torch::Tensor entropy_term;
     if (cfg_.entropy_coef != 0.0) {
         auto safe_log = log_probs.masked_fill(~valid, 0.0);
         auto probs = torch::exp(log_probs).masked_fill(~valid, 0.0);
-        auto model_entropy = -(probs * safe_log).sum(/*dim=*/1).mean();
+        auto row_entropy = -(probs * safe_log).sum(/*dim=*/1);
+        auto model_entropy = torch::where(
+            keep_sum > 0, (row_entropy * policy_keep).sum() / keep_sum,
+            torch::zeros({}, row_entropy.options()));
         entropy_term = -static_cast<float>(cfg_.entropy_coef) * model_entropy;
     } else {
         entropy_term = torch::zeros({}, masked.options());

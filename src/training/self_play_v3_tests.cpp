@@ -22,12 +22,14 @@
 #include "training/replay_buffer.h"
 #include "training/self_play.h"
 #include "training/self_play_game.h"
+#include "training/trainer_v3.h"
 #include "config/config.h"
 
 #include "open_spiel/spiel.h"
 
 #include <nlohmann/json.hpp>
 
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -123,6 +125,7 @@ TEST(SelfPlayV3HonestAndDeterministicTest, V3GameIsHonestRepeatableAndSinglePass
         EXPECT_EQ(a.samples[i].flat_state, b.samples[i].flat_state) << "tuple " << i;
         EXPECT_EQ(a.samples[i].legal_actions, b.samples[i].legal_actions) << "tuple " << i;
         EXPECT_EQ(a.samples[i].policy_over_legal, b.samples[i].policy_over_legal) << "tuple " << i;
+        EXPECT_EQ(a.samples[i].skip_policy, b.samples[i].skip_policy) << "tuple " << i;
         EXPECT_EQ(a.samples[i].value, b.samples[i].value) << "tuple " << i;
     }
     // One forward per expanded node (EvaluateAndPrior) and one root prior per
@@ -350,6 +353,7 @@ TEST(SelfPlayV3HonestAndDeterministicTest, V3GumbelGameIsHonestRepeatableAndSing
         EXPECT_EQ(a.samples[i].flat_state, b.samples[i].flat_state) << "tuple " << i;
         EXPECT_EQ(a.samples[i].legal_actions, b.samples[i].legal_actions) << "tuple " << i;
         EXPECT_EQ(a.samples[i].policy_over_legal, b.samples[i].policy_over_legal) << "tuple " << i;
+        EXPECT_EQ(a.samples[i].skip_policy, b.samples[i].skip_policy) << "tuple " << i;
         EXPECT_EQ(a.samples[i].value, b.samples[i].value) << "tuple " << i;
     }
     EXPECT_EQ(forwards[0], forwards[1]);
@@ -440,6 +444,42 @@ TEST(ConfigParseTest, NegativeGumbelMIsRejected) {
         },
         "neg-m.json");
     EXPECT_THROW(config::parseConfig(path), config::ConfigError);
+}
+
+TEST(TrainerV3PolicyMaskTest, UniformTargetTuplesAreLeftOutOfThePolicyLoss) {
+    training::TrainerConfig cfg;
+    cfg.entropy_coef = 0.0;
+
+    auto make_sample = [](bool skip) {
+        training::ReplaySample s;
+        s.flat_state.assign(static_cast<size_t>(ml::kStateFeatureDim), 0.0f);
+        s.legal_actions = {0, 1, 2};
+        s.policy_over_legal = {0.5f, 0.3f, 0.2f};
+        s.value = 1.0f;
+        s.skip_policy = skip;
+        return s;
+    };
+    const auto kept = make_sample(false);
+    const auto skipped = make_sample(true);
+
+    {
+        torch::manual_seed(7);
+        training::TrainerV3 trainer(smallModel(), cfg);
+        const auto [p, v, tot] = trainer.step({skipped, skipped, skipped});
+        EXPECT_EQ(p, 0.0f) << "an all-uniform-target batch must not train the policy";
+        EXPECT_TRUE(std::isfinite(v));
+        EXPECT_GT(v, 0.0f);
+        EXPECT_TRUE(std::isfinite(tot));
+    }
+    {
+        torch::manual_seed(7);
+        training::TrainerV3 trainer(smallModel(), cfg);
+        const auto [p, v, tot] = trainer.step({kept, skipped, kept});
+        EXPECT_GT(p, 0.0f);
+        EXPECT_TRUE(std::isfinite(p));
+        EXPECT_TRUE(std::isfinite(v));
+        EXPECT_TRUE(std::isfinite(tot));
+    }
 }
 
 }  // namespace riftbound::test::self_play_v3

@@ -1,7 +1,10 @@
 #pragma once
 /// @file trainer_v3.h
-/// One AdamW step on V3: policy cross-entropy against MCTS visit counts,
-/// value MSE, optional entropy bonus.
+/// One AdamW step on V3: policy cross-entropy against the search policy
+/// target (visits or Gumbel π'), value MSE, optional entropy bonus.
+/// Rows with `ReplaySample::skip_policy` (uniform-target fallback) are
+/// left out of the policy loss and the entropy bonus; value MSE still
+/// uses every row.
 ///
 /// Visit counts are stored on action ids. The head has one logit per
 /// description, so the logit of an action is the logit of its slot

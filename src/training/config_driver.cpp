@@ -419,6 +419,11 @@ int runConfigTraining(const ::riftbound::config::Config& cfg) {
             std::cout << "  world checks: " << agg.worlds_checked << " worlds, "
                       << agg.world_check_violations << " violations\n";
         }
+        if (agg.uniform_target_tuples > 0 || agg.tuples_added > 0) {
+            std::cout << "  policy mask: " << agg.uniform_target_tuples << "/"
+                      << agg.tuples_added
+                      << " tuples skipped (uniform target, unsearched or chosen=-1)\n";
+        }
 
         if (buffer.size() < static_cast<size_t>(t.batch_size)) {
             std::cout << "  buffer too small (" << buffer.size()
