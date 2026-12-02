@@ -24,8 +24,13 @@ namespace riftbound::gumbel {
 std::vector<int> consideredVisitSequence(int m, int n);
 
 /// A standard Gumbel sample from one 64-bit draw, stdlib-independent:
-///   u = ((x >> 11) + 0.5) * 2^-53  in (0, 1);   g = -log(-log(u)),
-/// u clamped to 1 - 2^-53 (the top 53-bit value rounds to 1 in double).
+///   u = ((x >> 11) + 0.5) * 2^-53,   g = -log(-log(u)),
+/// then u is clamped to 1 - 2^-53. The unclamped formula is exact only
+/// for (x >> 11) < 2^52: above that, k + 0.5 is a round-to-even tie in
+/// double, so u is quantized to even k (a deterministic <= 2^-53 effect
+/// under IEEE-754). The clamp is also needed at x = UINT64_MAX, because
+/// (2^53 - 1) + 0.5 is not a double (it rounds to 2^53) and would give
+/// u = 1 and g = +inf.
 double gumbelFromBits(uint64_t x);
 
 /// v_mix (Danihelka et al., App. D; mctx `_compute_mixed_value`):

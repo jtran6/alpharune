@@ -167,7 +167,8 @@ IsMctsSearch::IsMctsSearch(uint64_t seed,
     : rng_(seed), evaluator_(std::move(evaluator)), options_(options) {
     if (!evaluator_) throw std::invalid_argument("IsMctsSearch: null evaluator");
     if (options_.policy == SelectionPolicy::Gumbel) {
-        if (options_.dirichlet_fraction > 0.0)
+        // != 0 also rejects NaN (NaN > 0 is false).
+        if (options_.dirichlet_fraction != 0.0)
             throw std::invalid_argument(
                 "IsMctsSearch: Dirichlet noise is replaced by Gumbel noise under "
                 "SelectionPolicy::Gumbel (set dirichlet_fraction = 0)");
@@ -205,6 +206,8 @@ SearchSummary IsMctsSearch::step(const WorldMaker& make_world,
     sim_index_ = 0;
     sh_misses_ = 0;
     sh_reassigned_ = 0;
+    root_score_cache_.clear();
+    root_score_valid_ = false;
     SearchSummary out;
     out.searched = true;
     for (int sim = 0; sim < options_.max_simulations; ++sim) {
@@ -253,7 +256,8 @@ void IsMctsSearch::setRootPrior(openspiel::RiftboundState& world,
     // world_0's value for the root player (read only by Gumbel's v_mix).
     {
         const auto seat = static_cast<size_t>(root_player_);
-        root_value_hat_ = seat < vp.value.size() ? vp.value[seat] : 0.0;
+        root_value_hat_ = seat < vp.value.size() && std::isfinite(vp.value[seat])
+                              ? vp.value[seat] : 0.0;
     }
     std::map<::open_spiel::Action, double> by_action;
     for (const auto& [action, p] : vp.prior) by_action[action] += p;
@@ -368,11 +372,11 @@ void IsMctsSearch::simulateRoot(openspiel::RiftboundState& world,
         // already pruned once, on world_0.
         const std::map<int, ::open_spiel::Action> unfiltered = offer(false);
         chosen = selectRootGumbel(unfiltered);
-        ++sim_index_;
         if (chosen < 0) {
             ++sh_misses_;   // the world is consumed, no root visit
-            return;
+            return;         // schedule index is ΣN (mctx): a miss does not advance it
         }
+        ++sim_index_;
         backUpRoot(world, unfiltered.at(chosen), chosen, player);
         return;
     } else {
@@ -413,7 +417,8 @@ void IsMctsSearch::setGumbelRoot(const std::map<int, ::open_spiel::Action>& offe
     visit_sequence_ = gumbel::consideredVisitSequence(m, options_.max_simulations);
 }
 
-std::map<int, double> IsMctsSearch::gumbelRootScores() const {
+const std::map<int, double>& IsMctsSearch::gumbelRootScores() const {
+    if (root_score_valid_) return root_score_cache_;
     std::vector<int> index;
     std::vector<double> logit, q;
     std::vector<int> n;
@@ -429,10 +434,11 @@ std::map<int, double> IsMctsSearch::gumbelRootScores() const {
     const std::vector<double> sig = gumbel::sigma(
         gumbel::completedQNormalized(root_value_hat_, prior, q, n), n, options_.gumbel_c_visit,
         options_.gumbel_c_scale);
-    std::map<int, double> out;
+    root_score_cache_.clear();
     for (size_t k = 0; k < index.size(); ++k)
-        out[index[k]] = root_gumbel_.at(index[k]) + logit[k] + sig[k];
-    return out;
+        root_score_cache_[index[k]] = root_gumbel_.at(index[k]) + logit[k] + sig[k];
+    root_score_valid_ = true;
+    return root_score_cache_;
 }
 
 int IsMctsSearch::selectRootGumbel(const std::map<int, ::open_spiel::Action>& offered_unfiltered) {
@@ -530,6 +536,7 @@ void IsMctsSearch::backUpRoot(openspiel::RiftboundState& world, ::open_spiel::Ac
     world.ApplyAction(action);
     const std::vector<double> returns = simulate(world);
     root_[index].return_sum += returns[player];
+    root_score_valid_ = false;
 }
 
 int IsMctsSearch::selectRootPuct(const std::map<int, ::open_spiel::Action>& offered) {
@@ -616,7 +623,8 @@ std::vector<double> IsMctsSearch::simulate(::open_spiel::State& state) {
         if (!uses_prior) return evaluator_->Evaluate(state);
         // One evaluation scores the leaf and gives its prior.
         ValueAndPrior vp = evaluateAndPrior(*evaluator_, state);
-        if (static_cast<size_t>(player) < vp.value.size())
+        if (static_cast<size_t>(player) < vp.value.size() &&
+            std::isfinite(vp.value[static_cast<size_t>(player)]))
             node.value_hat = vp.value[static_cast<size_t>(player)];
         for (const auto& [action, p] : vp.prior)
             if (std::isfinite(p) && p > 0.0) node.prior[action] += p;

@@ -32,7 +32,9 @@
 ///   this world offers (matched against its UNFILTERED legal intents). No
 ///   such candidate: the best one still in the halving (N >= schedule[k],
 ///   fewest visits first) is reassigned; none at all: the simulation is a
-///   miss (consumed, no visit). Exactly `max_simulations` worlds per decision.
+///   miss (consumed, no visit). The schedule index k is the number of root
+///   visits so far (a miss does not advance it), the same as mctx. Exactly
+///   `max_simulations` worlds per decision.
 ///   The move is the halving's final action: argmax g + logit + sigma(q_hat)
 ///   among the most-visited candidates (no RNG). Below the root
 ///   (`GumbelNonRoot::Deterministic`): argmax pi'(a) - N(a) / (1 + sum N)
@@ -236,8 +238,9 @@ private:
     /// Gumbel: logits, noise, candidates and schedule, once per decision.
     void setGumbelRoot(const std::map<int, ::open_spiel::Action>& offered);
     /// g + logit + sigma(q_hat) per option of U (ascending live index), from
-    /// the current root statistics.
-    std::map<int, double> gumbelRootScores() const;
+    /// the current root statistics. Cached until a root visit changes the
+    /// stats (a miss reuses the last scores).
+    const std::map<int, double>& gumbelRootScores() const;
     /// Gumbel's candidate for this simulation among `offered_unfiltered`;
     /// -1 on a miss.
     int selectRootGumbel(const std::map<int, ::open_spiel::Action>& offered_unfiltered);
@@ -265,9 +268,12 @@ private:
     std::vector<int> considered_;         // live indices, Gumbel-top-m order
     std::vector<int> visit_sequence_;     // consideredVisitSequence(m, sims)
     bool gumbel_ready_ = false;
-    /// Index into visit_sequence_: one per simulation that reached the
-    /// candidate rule (misses included).
+    /// Index into visit_sequence_: the number of root visits so far (a miss
+    /// does not advance it), the same as mctx's schedule index.
     int sim_index_ = 0;
+    /// Cached g + logit + sigma(q_hat) over U; invalidated after a root visit.
+    mutable std::map<int, double> root_score_cache_;
+    mutable bool root_score_valid_ = false;
     int sh_misses_ = 0;
     int sh_reassigned_ = 0;
 };

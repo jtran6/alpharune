@@ -34,6 +34,10 @@ struct SearchSummary {
     /// PUCT and Gumbel: the root prior per live legal index after Dirichlet
     /// noise (none under Gumbel), as evaluated once on the first world (0
     /// where that world did not offer the option). Empty under UCT.
+    /// Under Gumbel this is the unsplit prior (two live options that share a
+    /// world_0 action id each keep that id's full mass, PUCT's k× quirk).
+    /// The Gumbel logits use P/k, so softmax(log prior) is not the base of
+    /// pi' when action ids are duplicated.
     std::vector<double> prior;
     /// Visit-weighted mean return of the deciding player at the root.
     double root_value = 0.0;
