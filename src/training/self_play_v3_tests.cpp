@@ -23,6 +23,7 @@
 #include "training/self_play.h"
 #include "training/self_play_game.h"
 #include "training/trainer_v3.h"
+#include "agents/alpha_model_evaluator.h"
 #include "config/config.h"
 
 #include "open_spiel/spiel.h"
@@ -34,6 +35,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <iostream>
 #include <mutex>
 #include <numeric>
@@ -654,6 +656,60 @@ TEST(ConfigParseTest, PolicyMaskDefaultsToAutoAndResolvesOnOnlyUnderGumbel) {
         [](nlohmann::json& j) { j["training"]["mcts"]["policy_mask"] = "maybe"; },
         "mask-bad.json");
     EXPECT_THROW(config::parseConfig(bad), config::ConfigError);
+}
+
+// model=PATH: every bad checkpoint is a one-line std::runtime_error that
+// names the path (no torch stack trace); a real one loads.
+TEST(AlphaModelEvaluatorTest, BadCheckpointsGiveOneLineErrorsAndAGoodOneLoads) {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "alpharune_model_errors";
+    fs::remove_all(dir);
+    fs::create_directories(dir / "a_dir.pt");
+    auto expectError = [](const std::string& path, const std::string& needle) {
+        try {
+            (void)makeAlphaModelEvaluator(path);
+            ADD_FAILURE() << path << " loaded";
+        } catch (const std::runtime_error& e) {
+            const std::string what = e.what();
+            EXPECT_NE(what.find("alpha model='" + path + "'"), std::string::npos) << what;
+            EXPECT_NE(what.find(needle), std::string::npos) << what;
+            EXPECT_EQ(what.find('\n'), std::string::npos) << "multi-line: " << what;
+        }
+    };
+    expectError((dir / "missing.pt").string(), "file not found");
+    expectError((dir / "a_dir.pt").string(), "is a directory");
+
+    const std::string no_side = (dir / "no_sidecar.pt").string();
+    std::ofstream(no_side) << "x";
+    expectError(no_side, "no sidecar");
+
+    const std::string bad_json = (dir / "bad_json.pt").string();
+    std::ofstream(bad_json) << "x";
+    std::ofstream(bad_json + ".config.json") << "{not json";
+    expectError(bad_json, "not valid JSON");
+
+    const std::string v2 = (dir / "v2.pt").string();
+    std::ofstream(v2) << "x";
+    std::ofstream(v2 + ".config.json") << R"({"kind":"v2"})";
+    expectError(v2, "not kind \"v3\"");
+
+    // A real checkpoint, then the same weights truncated.
+    training::TrainerConfig cfg;
+    torch::manual_seed(7);
+    training::TrainerV3 trainer(smallModel(), cfg);
+    const std::string good = (dir / "good.pt").string();
+    trainer.save(good);
+    EXPECT_NE(makeAlphaModelEvaluator(good), nullptr);
+
+    const std::string corrupt = (dir / "corrupt.pt").string();
+    {
+        std::ifstream in(good, std::ios::binary);
+        std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        std::ofstream(corrupt, std::ios::binary) << bytes.substr(0, bytes.size() / 3);
+    }
+    fs::copy_file(good + ".config.json", corrupt + ".config.json");
+    expectError(corrupt, "not a loadable V3 checkpoint");
+    fs::remove_all(dir);
 }
 
 }  // namespace riftbound::test::self_play_v3

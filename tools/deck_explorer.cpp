@@ -24,6 +24,8 @@
 #include "rules/deck_explorer.h"
 #include "rules/region_filter.h"
 
+#include "open_spiel/algorithms/mcts.h"
+
 #include <unistd.h>
 
 #include <cstdlib>
@@ -92,10 +94,21 @@ const char* kUsage =
 /// ismcts:sims=N[,...], mcts:sims=N.
 SearchAgentSpec parseSearchSpec(const std::string& s) { return parseSearchAgentSpec(s); }
 
-/// Validates every agent spec up front (a bad spec fails before any build).
+/// model=PATH checkpoints, loaded once by checkAgentSpec at startup and
+/// shared (read-only) by every game's seats.
+std::map<std::string, std::shared_ptr<::open_spiel::algorithms::Evaluator>>& loadedModels() {
+    static std::map<std::string, std::shared_ptr<::open_spiel::algorithms::Evaluator>> m;
+    return m;
+}
+
+/// Validates every agent spec up front (a bad spec fails before any build),
+/// and loads its model= checkpoint once (a bad checkpoint is a one-line
+/// error before any game).
 void checkAgentSpec(const std::string& s) {
     if (s == "random" || isRandomPlayerSpec(s)) return;
-    (void)parseSearchSpec(s);
+    const SearchAgentSpec spec = parseSearchSpec(s);
+    if (!spec.model.empty() && !loadedModels().count(spec.model))
+        loadedModels()[spec.model] = loadSearchAgentModel(spec);
 }
 
 AgentFactory buildFactory(const std::string& spec, const std::string& p1_path,
@@ -104,9 +117,16 @@ AgentFactory buildFactory(const std::string& spec, const std::string& p1_path,
     const SearchAgentSpec s = parseSearchSpec(spec);
     if (p1_path.empty() || p2_path.empty())
         throw std::runtime_error("search agent '" + spec + "' needs deck list files");
-    return [s, p1_path, p2_path](int seat, uint64_t game_seed) -> std::unique_ptr<AgentInterface> {
+    std::shared_ptr<::open_spiel::algorithms::Evaluator> model;
+    if (!s.model.empty()) {
+        const auto it = loadedModels().find(s.model);
+        if (it != loadedModels().end()) model = it->second;
+    }
+    return [s, p1_path, p2_path, model](int seat,
+                                        uint64_t game_seed) -> std::unique_ptr<AgentInterface> {
         const uint64_t derived = game_seed * 2 + static_cast<uint64_t>(seat);
-        return makeSearchAgent(s, p1_path, p2_path, "", game_seed, derived);
+        return makeSearchAgent(s, p1_path, p2_path, "", game_seed, derived,
+                               MatchFormat::BestOf1, model);
     };
 }
 

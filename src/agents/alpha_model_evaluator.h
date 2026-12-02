@@ -11,7 +11,14 @@
 
 namespace riftbound {
 
+/// Loads the checkpoint. Every failure is a std::runtime_error naming the
+/// path, one line, no torch stack trace: missing file, directory, missing
+/// or malformed or non-v3 sidecar, or weights torch cannot load.
 std::shared_ptr<::open_spiel::algorithms::Evaluator>
 makeAlphaModelEvaluator(const std::string& checkpoint_path);
+
+/// The file-system and sidecar checks of makeAlphaModelEvaluator, without
+/// loading the weights (LibTorch builds only).
+void validateAlphaModelPath(const std::string& checkpoint_path);
 
 }  // namespace riftbound

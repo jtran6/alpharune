@@ -732,7 +732,8 @@ std::unique_ptr<AgentInterface> makeSearchAgent(
     const std::string& registry,
     uint64_t engine_seed,
     uint64_t agent_seed,
-    MatchFormat format) {
+    MatchFormat format,
+    std::shared_ptr<::open_spiel::algorithms::Evaluator> model_evaluator) {
     if (spec.kind == "mcts")
         return std::make_unique<MctsAgent>(deck1, deck2, registry, engine_seed, agent_seed,
                                            spec.sims, format);
@@ -740,8 +741,8 @@ std::unique_ptr<AgentInterface> makeSearchAgent(
                                           : IsMctsAgent::WorldModel::Sampled;
     const DeterminizerOptions det{spec.det, spec.det_region};
     const IsMctsSearchOptions select = searchOptionsFromSpec(spec, world == IsMctsAgent::WorldModel::Sampled);
-    std::shared_ptr<::open_spiel::algorithms::Evaluator> ev;
-    if (!spec.model.empty()) ev = makeAlphaModelEvaluator(spec.model);
+    std::shared_ptr<::open_spiel::algorithms::Evaluator> ev = std::move(model_evaluator);
+    if (!ev && !spec.model.empty()) ev = makeAlphaModelEvaluator(spec.model);
     if (spec.kind == "alpha")
         return std::make_unique<AlphaAgent>(deck1, deck2, registry, engine_seed, agent_seed,
                                             spec.sims, world, format, det, select, std::move(ev));
@@ -749,6 +750,12 @@ std::unique_ptr<AgentInterface> makeSearchAgent(
         return std::make_unique<IsMctsAgent>(deck1, deck2, registry, engine_seed, agent_seed,
                                              spec.sims, world, format, det, select, std::move(ev));
     throw std::invalid_argument("makeSearchAgent: unknown kind '" + spec.kind + "'");
+}
+
+std::shared_ptr<::open_spiel::algorithms::Evaluator>
+loadSearchAgentModel(const SearchAgentSpec& spec) {
+    if (spec.model.empty()) return nullptr;
+    return makeAlphaModelEvaluator(spec.model);
 }
 
 } // namespace riftbound
