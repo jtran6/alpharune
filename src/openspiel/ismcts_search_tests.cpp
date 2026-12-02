@@ -1194,6 +1194,10 @@ TEST(IsMctsGumbelBudgetTest, AlternatingWorldsOverAnOverlappingDecisionPair) {
             if (m >= static_cast<int>(ia.size())) {
                 // Every option of A is a candidate, including those B hides.
                 EXPECT_GE(hidden_considered, 1) << where;
+                // QA fix (b): a lagging survivor offered only in A must still
+                // get visits (before the fix: 0 of 16 and 0 of 32).
+                EXPECT_GE(hidden_visits, 1)
+                    << where << ": A-only candidate dropped (fix b)";
             }
             // A miss must not cascade: later A worlds still spend budget.
             if (s.sh_misses > 0) {

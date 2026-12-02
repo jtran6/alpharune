@@ -30,8 +30,10 @@
 ///   (`gumbel::consideredVisitSequence(m, sims)`) names: argmax of
 ///   g + logit + sigma(q_hat) among candidates with N == schedule[k] that
 ///   this world offers (matched against its UNFILTERED legal intents). No
-///   such candidate: the best one still in the halving (N >= schedule[k],
-///   fewest visits first) is reassigned; none at all: the simulation is a
+///   such candidate: a lagging survivor of the phase (in the top-S(t) by
+///   score, with N < t) is served first; otherwise the best one still in
+///   the halving (N >= schedule[k], fewest visits first) is reassigned;
+///   none at all: the simulation is a
 ///   miss (consumed, no visit). The schedule index k is the number of root
 ///   visits so far (a miss does not advance it), the same as mctx. Exactly
 ///   `max_simulations` worlds per decision.

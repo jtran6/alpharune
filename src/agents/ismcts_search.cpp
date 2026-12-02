@@ -460,6 +460,28 @@ int IsMctsSearch::selectRootGumbel(const std::map<int, ::open_spiel::Action>& of
         if (pick < 0 || score.at(i) > score.at(pick)) pick = i;
     }
     if (pick >= 0) return pick;
+    {   // A survivor of this phase that lags (N < target) catches up first.
+        // Survivors at target t = the top-S(t) candidates by score, S(t) =
+        // how often t appears in the schedule (they hold equal visits in
+        // the ideal schedule).
+        const int S = static_cast<int>(
+            std::count(visit_sequence_.begin(), visit_sequence_.end(), target));
+        std::vector<int> ranked(considered_);
+        std::sort(ranked.begin(), ranked.end());
+        std::stable_sort(ranked.begin(), ranked.end(),
+                         [&](int a, int b) { return score.at(a) > score.at(b); });
+        for (int r = 0; r < S && r < static_cast<int>(ranked.size()); ++r) {
+            const int i = ranked[static_cast<size_t>(r)];
+            if (!offered_unfiltered.count(i) || visitsOf(i) >= target) continue;
+            if (pick < 0 || visitsOf(i) < visitsOf(pick) ||
+                (visitsOf(i) == visitsOf(pick) && score.at(i) > score.at(pick)))
+                pick = i;
+        }
+        if (pick >= 0) {
+            ++sh_reassigned_;
+            return pick;
+        }
+    }
     for (int i : offered) {   // still in the halving: fewest visits, best score
         const int n = visitsOf(i);
         if (n < target) continue;
