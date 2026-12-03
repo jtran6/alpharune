@@ -563,7 +563,7 @@ TEST_F(LegendDefects, AgonyQueuesOnlyAFacedownPlayOnceEachTurn) {
     // One facedown card per battlefield (CR 811.1.b: "a battlefield you control
     // that doesn't already have a facedown card hidden there"): two at one
     // battlefield is not a reachable state, and the engine trashes the extra
-    // one at the next cleanup (CR 107.3.b.2). The second sits at its own.
+    // one at the next cleanup (CR 107.3.b). The second sits at its own.
     auto first = hide(P1, 135, 0, 1);
     auto second = hide(P1, 135, 1, 1);
 
