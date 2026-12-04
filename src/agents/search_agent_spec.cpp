@@ -231,6 +231,16 @@ SearchAgentSpec parseSearchAgentSpec(const std::string& s) {
             "Agent spec '" + s +
             "': m=, c_visit=, c_scale=, gscale= and nonroot= are Gumbel keys "
             "(they need select=gumbel).");
+    // c= is UCT/PUCT. With the default select now gumbel, a leftover
+    // `ismcts:sims=50,c=1.4` (UCT on older masters) would otherwise parse
+    // as Gumbel and silently ignore c at the root. Demand an explicit
+    // select=. `select=gumbel,c=…` stays accepted: c is stored and used
+    // only under nonroot=puct.
+    if (out.c_set && !out.select_set && out.select == "gumbel")
+        throw std::invalid_argument(
+            "Agent spec '" + s +
+            "': c= is UCT's exploration constant or PUCT's c_puct "
+            "(it needs select=uct or select=puct).");
     if (out.kind == "alpha" && !out.sims_set) out.sims = kDefaultAlphaSims;
     if (out.sims <= 0)
         throw std::invalid_argument("Agent '" + out.kind +

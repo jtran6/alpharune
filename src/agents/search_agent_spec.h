@@ -26,9 +26,14 @@
 /// `c_scale=1.0`, `gscale=0` (a deterministic search; the g draws are
 /// still taken) and `nonroot=deterministic`. `uct` and `puct` stay
 /// selectable. `c` is UCT's exploration constant or PUCT's c_puct
-/// (default 2.0, the long-standing agent value). `m`, `c_visit`,
-/// `c_scale`, `gscale` and `nonroot` are Gumbel-only and rejected unless
-/// `select` is gumbel (the default, or an explicit `select=gumbel`).
+/// (default 2.0, the long-standing agent value). `c=` without an
+/// explicit `select=` is rejected when the default select is gumbel, so
+/// a leftover `ismcts:sims=50,c=1.4` cannot silently run Gumbel.
+/// `select=uct,c=…` and `select=puct,c=…` set that constant. Explicit
+/// `select=gumbel,c=…` is accepted: `c` is stored and used only if
+/// `nonroot=puct`. `m`, `c_visit`, `c_scale`, `gscale` and `nonroot` are
+/// Gumbel-only and rejected unless `select` is gumbel (the default, or
+/// an explicit `select=gumbel`).
 /// `model=PATH` is alpha-only: a V3 checkpoint used as the evaluator
 /// (LibTorch builds); a bad path is an error.
 ///
@@ -95,7 +100,8 @@ bool searchAgentTakesWorld(const std::string& kind);
 /// option, sims <= 0 (a bare alpha means kDefaultAlphaSims), det= /
 /// det_region= on mcts or together with world=perfect, an invalid region,
 /// select= / c= / Gumbel keys / model= on mcts, Gumbel-only keys when
-/// select is not gumbel, or model= on a non-alpha seat.
+/// select is not gumbel, c= without an explicit select= when the default
+/// select is gumbel, or model= on a non-alpha seat.
 SearchAgentSpec parseSearchAgentSpec(const std::string& spec);
 
 /// `ismcts:N`, `mcts:N` and `ismcts-perfect:N` (the search_strength aliases)

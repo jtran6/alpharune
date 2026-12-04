@@ -1611,6 +1611,41 @@ TEST(SearchAgentSpecParse, RejectsSelectAndGumbelKeysInTheWrongPlace) {
     EXPECT_EQ(appendSearchSelect("alpha", "puct"), "alpha:select=puct");
 }
 
+
+TEST(SearchAgentSpecParse, CNeedsExplicitSelectWhenDefaultIsGumbel) {
+    auto rejects = [](const std::string& spec, const std::string& needle) {
+        try {
+            parseSearchAgentSpec(spec);
+            ADD_FAILURE() << spec << " was accepted";
+        } catch (const std::invalid_argument& e) {
+            EXPECT_NE(std::string(e.what()).find(needle), std::string::npos)
+                << spec << ": " << e.what();
+        }
+    };
+    // Implicit default is gumbel: c= must not silently run Gumbel.
+    rejects("ismcts:sims=50,c=1.4", "need select=uct or select=puct");
+    rejects("alpha:c=3", "need select=uct or select=puct");
+    rejects("ismcts:sims=50,c=1.4", "c= is UCT's exploration constant");
+
+    SearchAgentSpec s = parseSearchAgentSpec("ismcts:sims=50,select=uct,c=1.4");
+    EXPECT_EQ(s.select, "uct");
+    EXPECT_TRUE(s.select_set);
+    EXPECT_DOUBLE_EQ(s.c, 1.4);
+
+    s = parseSearchAgentSpec("alpha:select=puct,c=1.25");
+    EXPECT_EQ(s.select, "puct");
+    EXPECT_TRUE(s.select_set);
+    EXPECT_DOUBLE_EQ(s.c, 1.25);
+
+    // Explicit select=gumbel,c= stays accepted: c is stored and used only
+    // if nonroot=puct (same as before this check).
+    s = parseSearchAgentSpec("alpha:select=gumbel,c=1.4");
+    EXPECT_EQ(s.select, "gumbel");
+    EXPECT_TRUE(s.select_set);
+    EXPECT_DOUBLE_EQ(s.c, 1.4);
+}
+
+
 /// The opponent's Chosen Champion as `observer` sees it before a redraw:
 /// its object, its card def, and whether it is floating (identity known,
 /// slot not: in Hand, MainDeck or Facedown).
