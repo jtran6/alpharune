@@ -90,11 +90,13 @@ private:
 };
 
 /// Information-set MCTS — same wiring shape as MctsAgent. The search is the
-/// algorithm of OpenSpiel's `ISMCTSBot` (UCT, one world per simulation, tree
+/// algorithm of OpenSpiel's `ISMCTSBot` (one world per simulation, tree
 /// nodes keyed by what the player to move observes), implemented in
 /// agents/ismcts_search.cpp with ordered containers so that a game is a
-/// function of its seeds (`IsMctsSearch`, shared with V3 self-play). This
-/// agent always searches with `SelectionPolicy::UCT`.
+/// function of its seeds (`IsMctsSearch`, shared with V3 self-play). The
+/// C++ constructor defaults to `IsMctsSearchOptions` (UCT, c=2). Seats
+/// built from a `SearchAgentSpec` (`ismcts:…` / `alpha:…` on the CLI)
+/// follow that spec, whose default `select` is gumbel.
 ///
 /// **Honest by default** (`WorldModel::Sampled`): each simulation runs in a
 /// world drawn by `WorldSampler` (determinizer.h) from what the deciding
@@ -173,8 +175,8 @@ public:
     /// this seat has run.
     long evaluatorCalls() const;
 
-    /// The options this seat was built with (UCT c=2 unless the caller set
-    /// select / c / the Gumbel keys).
+    /// The options this seat was built with (`IsMctsSearchOptions` defaults
+    /// — UCT, c=2 — unless the caller set select / c / the Gumbel keys).
     const IsMctsSearchOptions& searchOptions() const;
 
 private:
@@ -187,7 +189,8 @@ private:
 /// action it plays is that search's root mix.
 ///
 /// CLI: `alpha`, or `alpha:sims=N[,world=sampled|perfect][,det=uniform|weighted]`
-/// plus `select=uct|puct|gumbel` (default uct), `c=X`, the Gumbel keys, and
+/// plus `select=uct|puct|gumbel` (default gumbel: auto m, c_scale=1,
+/// gscale=0, nonroot=deterministic), `c=X`, the Gumbel keys, and
 /// `model=PATH` (a V3 checkpoint as the evaluator, LibTorch builds)
 /// (agents/search_agent_spec.h). With no `sims`,
 /// the budget is `kDefaultSims` — 50, the same budget as the

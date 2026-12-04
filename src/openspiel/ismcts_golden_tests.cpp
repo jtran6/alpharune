@@ -250,8 +250,14 @@ void agentGame(std::ostream& os) {
     ASSERT_NE(game, nullptr);
     const auto& rb_game = static_cast<const RiftboundGame&>(*game);
     const uint64_t seed = 51001;
+    // Pin UCT explicitly: this history is part of the a812ed9b golden, and
+    // the C++ constructor's implicit IsMctsSearchOptions default is UCT, but
+    // the SearchAgentSpec / CLI default is now gumbel.
+    ::riftbound::IsMctsSearchOptions uct;
+    uct.policy = ::riftbound::SelectionPolicy::UCT;
     ::riftbound::IsMctsAgent agent(deckFile("yi_rebuild.txt"), deckFile("fiora.txt"), "ignored",
-                                   seed, 7, 12);
+                                   seed, 7, 12, ::riftbound::IsMctsAgent::WorldModel::Sampled,
+                                   ::riftbound::MatchFormat::BestOf1, {}, uct);
     ::riftbound::RandomAgent random(seed + 1);
     ::riftbound::EventBus bus;
     GameEngine engine(rb_game.cardDb(), bus, rb_game.cardRegistry());
