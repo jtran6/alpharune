@@ -2,7 +2,7 @@
 """Pair the deck lists without replacement: every list plays exactly one game.
 
 Usage: games19_pairing.py <decks-dir> <plan.tsv> [--seed 20261011]
-                          [--agent ismcts:sims=50] [--reseed <game>=<seed> ...]
+                          [--agent ismcts:sims=50,select=uct] [--reseed <game>=<seed> ...]
 
 The sorted list names are shuffled with random.Random(seed) and neighbours are
 paired (2n lists -> n games). A second draw from the same generator per pairing
@@ -34,7 +34,7 @@ def main():
     ap.add_argument("decks_dir")
     ap.add_argument("plan")
     ap.add_argument("--seed", type=int, default=20261011)
-    ap.add_argument("--agent", default="ismcts:sims=50")
+    ap.add_argument("--agent", default="ismcts:sims=50,select=uct")
     ap.add_argument("--reseed", action="append", default=[])
     args = ap.parse_args()
     reseed = dict((int(g), int(s)) for g, s in (r.split("=") for r in args.reseed))

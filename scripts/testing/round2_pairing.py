@@ -2,7 +2,7 @@
 """Round 2 of the paired-game reading: the games19 pairing method on an odd pool.
 
 Usage: round2_pairing.py <decks-dir> <plan.tsv> [--seed 20261015]
-                         [--agent ismcts:sims=200] [--reseed <game>=<seed> ...]
+                         [--agent ismcts:sims=200,select=uct] [--reseed <game>=<seed> ...]
 
 Exactly the method of games19_pairing.py (sorted list names shuffled with
 random.Random(seed), neighbours paired, a second draw from the same generator
@@ -30,7 +30,7 @@ def main():
     ap.add_argument("decks_dir")
     ap.add_argument("plan")
     ap.add_argument("--seed", type=int, default=20261015)
-    ap.add_argument("--agent", default="ismcts:sims=200")
+    ap.add_argument("--agent", default="ismcts:sims=200,select=uct")
     ap.add_argument("--reseed", action="append", default=[])
     args = ap.parse_args()
     reseed = dict((int(g), int(s)) for g, s in (r.split("=") for r in args.reseed))
