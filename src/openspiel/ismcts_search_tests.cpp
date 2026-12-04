@@ -1623,8 +1623,8 @@ TEST(SearchAgentSpecParse, CNeedsExplicitSelectWhenDefaultIsGumbel) {
         }
     };
     // Implicit default is gumbel: c= must not silently run Gumbel.
-    rejects("ismcts:sims=50,c=1.4", "need select=uct or select=puct");
-    rejects("alpha:c=3", "need select=uct or select=puct");
+    rejects("ismcts:sims=50,c=1.4", "it needs select=uct or select=puct");
+    rejects("alpha:c=3", "it needs select=uct or select=puct");
     rejects("ismcts:sims=50,c=1.4", "c= is UCT's exploration constant");
 
     SearchAgentSpec s = parseSearchAgentSpec("ismcts:sims=50,select=uct,c=1.4");
