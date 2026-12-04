@@ -2,7 +2,7 @@
 """Honest-ISMCTS round robin of the deck lists (testing round 2, part 2).
 
 Usage: round2_ismcts_rr.py <out.tsv> [--decks decks] [--games 2] [--seed 2151030000]
-                           [--agent ismcts:sims=200] [--binary build/riftbound]
+                           [--agent ismcts:sims=200,select=uct] [--binary build/riftbound]
                            [--workers 3] [--hold 720] [--pause 30] [--lock <path>]
 
 Every ordered pairing of the *.txt lists (mirrors included), `--games` games
@@ -43,7 +43,7 @@ def main():
     ap.add_argument("--decks", default="decks")
     ap.add_argument("--games", type=int, default=2)
     ap.add_argument("--seed", type=int, default=2151030000)
-    ap.add_argument("--agent", default="ismcts:sims=200")
+    ap.add_argument("--agent", default="ismcts:sims=200,select=uct")
     ap.add_argument("--binary", default="build/riftbound")
     ap.add_argument("--workers", type=int, default=3)
     ap.add_argument("--hold", type=float, default=720)

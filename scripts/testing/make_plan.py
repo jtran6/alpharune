@@ -7,7 +7,7 @@ Usage: make_plan.py <decks-dir> <out-dir>
                    random vs random, seed 20261100 + 18*i + j.
   plan_rr_sb.tsv   the same with the post-sideboard lists (<deck>_sb), seeds
                    20262100 + 18*i + j.
-  plan_ismcts.tsv  per list four games with ismcts:sims=20 in the list's seat
+  plan_ismcts.tsv  per list four games with ismcts:sims=20,select=uct in the list's seat
                    against a random opponent (two as P1, two as P2; opponents
                    are the lists 1, 5, 7 and 11 places further on), seeds
                    20263000 + 4*i + k.
@@ -36,9 +36,9 @@ def main():
                 b = decks[(i + off) % n]
                 seed = 20263000 + 4*i + k
                 if k < 2:
-                    f.write(f"{a}\t{b}\t{seed}\tismcts:sims=20\trandom\n")
+                    f.write(f"{a}\t{b}\t{seed}\tismcts:sims=20,select=uct\trandom\n")
                 else:
-                    f.write(f"{b}\t{a}\t{seed}\trandom\tismcts:sims=20\n")
+                    f.write(f"{b}\t{a}\t{seed}\trandom\tismcts:sims=20,select=uct\n")
     with open(os.path.join(out, "plan_rr2.tsv"), "w") as f:
         for i, a in enumerate(decks):
             for j, b in enumerate(decks):
@@ -49,9 +49,9 @@ def main():
                 b = decks[(i + off) % n]
                 seed = 20265000 + 4*i + k
                 if k < 2:
-                    f.write(f"{a}_sb\t{b}_sb\t{seed}\tismcts:sims=20\trandom\n")
+                    f.write(f"{a}_sb\t{b}_sb\t{seed}\tismcts:sims=20,select=uct\trandom\n")
                 else:
-                    f.write(f"{b}_sb\t{a}_sb\t{seed}\trandom\tismcts:sims=20\n")
+                    f.write(f"{b}_sb\t{a}_sb\t{seed}\trandom\tismcts:sims=20,select=uct\n")
 
 if __name__ == "__main__":
     main()

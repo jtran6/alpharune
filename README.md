@@ -228,7 +228,9 @@ from what the deciding player knows. Add `,world=perfect` to search the
 real hidden cards instead. `alpha` is the honest search, worlds drawn
 from what the seat knows, with the 50-simulation budget already filled in
 (the same budget as `ismcts:sims=50`). `alpha:sims=N` changes the budget.
-`alpha` plays one of the actions the engine offers.
+`ismcts` and `alpha` default to `select=gumbel` (auto `m`, `c_scale=1.0`,
+`gscale=0`, `nonroot=deterministic`); `select=uct` and `select=puct` stay
+available. `alpha` plays one of the actions the engine offers.
 
 ## Play-by-play PDF
 
@@ -338,7 +340,7 @@ Useful flags:
 | `--build-mode` | `legacy` | With `--build-deck`: `legacy` (original builder), `ranked` (archetype medoid + swaps toward value efficiency and cluster playrate) or `sleeper` (same, favoring efficient cards in under 15% of the cluster's lists). |
 | `--region` | `ALL` | With `--rank-cards` / `--build-deck`: only saved lists from these regions (`NA,EU,APAC,AU,ONLINE,UNKNOWN`). |
 | `--swap-budget` / `--archetype` / `--max-sleeper-copies` | `6` / `0` / `6` | With `--build-mode ranked\|sleeper`: most swaps from the anchor, which archetype cluster anchors (0 = largest), sleeper-copy cap. `--legality-date YYYYMMDD` (default 20261123, 0 = today UTC) sets their legality date. |
-| `--agent1` / `--agent2` | `random` | Per-seat agent: `human`, `random`, `random-player[:pass=P]`, `mcts:sims=N`, `ismcts:sims=N[,world=sampled\|perfect]`, `alpha[:sims=N][,world=sampled\|perfect]` (default 50 simulations, honest worlds). |
+| `--agent1` / `--agent2` | `random` | Per-seat agent: `human`, `random`, `random-player[:pass=P]`, `mcts:sims=N`, `ismcts:sims=N[,world=sampled\|perfect][,select=uct\|puct\|gumbel]`, `alpha[:sims=N][,world=sampled\|perfect][,select=uct\|puct\|gumbel]` (default 50 simulations, honest worlds, `select=gumbel`). |
 | `--game-mode` | `duel` | `duel` draws each setup battlefield. `match` has each player choose theirs. |
 | `--web` | `auto` | `auto` starts the UI whenever a seat is human; `on` forces it (spectate AI-vs-AI); `off` disables it. |
 | `--port` / `--bind` | `8080` / `127.0.0.1` | Where the UI listens. Use `--bind 0.0.0.0` to reach it from another machine: the printed URL then carries an access token that the server requires. |
@@ -392,8 +394,9 @@ underlying WebSocket protocol is in [`docs/play-api.md`](docs/play-api.md).
 | `--threads N` | `1` | Worker threads per batch (results do not depend on it). |
 | `--seed S` | `1` | Base seed (>= 1); pair p uses seed S + p. |
 | `--stage1-pairs` / `--stage2-pairs` / `--stage3-pairs` | `10` / `15` / `25` | Seed pairs per opponent (2 games each). |
-| `--stage1-agent` / `--stage2-agent` / `--stage3-agent` | `random-player:pass=0` / `alpha:sims=25` / `alpha:sims=50` | Agent in both seats for that stage (`random`, `random-player[:pass=P]`, `alpha[:sims=N]`, `ismcts:sims=N`, `mcts:sims=N`). |
+| `--stage1-agent` / `--stage2-agent` / `--stage3-agent` | `random-player:pass=0` / `alpha:sims=25` / `alpha:sims=50` | Agent in both seats for that stage (`random`, `random-player[:pass=P]`, `alpha[:sims=N]`, `ismcts:sims=N`, `mcts:sims=N`). `alpha` / `ismcts` default to `select=gumbel`. |
 | `--stage2-sims N` / `--stage3-sims N` | | Shorthand for `--stageK-agent alpha:sims=N`. |
+| `--stage2-select SEL` | `gumbel` | Appends `select=` to the stage-2 agent unless the spec already names one (`uct`, `puct`, or `gumbel`). Stage 3 is unchanged; omitted, both stages use the agent-spec default (`gumbel`). |
 | `--telemetry-top N` | `15` | Telemetry rows per candidate in the table (swap-ins always shown). |
 | `--json` | off | Print the report as JSON instead of the table. |
 | `--out-deck FILE` | | Write the recommended deck list. |

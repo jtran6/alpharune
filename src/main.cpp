@@ -24,11 +24,12 @@
 ///                       world=sampled (default) is honest: each simulation
 ///                       runs in a world drawn from what the player knows
 ///                       (agents/determinizer.h); world=perfect searches the
-///                       real game and sees hidden cards. select=uct (the
-///                       default) mixes actions with at least three quarters
-///                       of the leader's visits; select=gumbel plays the
-///                       Sequential-Halving final action (gscale defaults to
-///                       0, a deterministic search).
+///                       real game and sees hidden cards. select=gumbel (the
+///                       default: auto m, c_scale=1, gscale=0, a
+///                       deterministic search, nonroot=deterministic) plays
+///                       the Sequential-Halving final action; select=uct
+///                       (c=2) mixes actions with at least three quarters
+///                       of the leader's visits; select=puct stays available.
 ///   alpha[:sims=N][,world=sampled|perfect][,det=uniform|weighted]
 ///                     [,select=uct|puct|gumbel][,c=X][,gscale=X][,model=PATH]
 ///                     — the same honest search as ismcts, for a seat in a
@@ -368,12 +369,14 @@ int main(int argc, char* argv[]) {
         "                    each simulation runs in a world drawn from what\n"
         "                    the player knows (the opponent's unseen cards\n"
         "                    from a legal deck around their legend, both deck\n"
-        "                    orders shuffled except known slots). select=uct\n"
-        "                    (the default, c=2) mixes actions with at least\n"
+        "                    orders shuffled except known slots). select=gumbel\n"
+        "                    (the default: auto m, c_scale=1, gscale=0 so the\n"
+        "                    search is deterministic, nonroot=deterministic)\n"
+        "                    plays the Sequential-Halving final action.\n"
+        "                    select=uct (c=2) mixes actions with at least\n"
         "                    three quarters of the leader's visits; a clear\n"
-        "                    best is played outright. select=gumbel plays the\n"
-        "                    Sequential-Halving final action; gscale defaults\n"
-        "                    to 0 (a deterministic search). world=perfect\n"
+        "                    best is played outright. select=puct stays\n"
+        "                    available with the same c default. world=perfect\n"
         "                    searches copies of the real game and sees hidden\n"
         "                    cards. The mix only chooses among legal actions.\n"
         "                    Caveat for both: a god-mode edit bypasses the\n"

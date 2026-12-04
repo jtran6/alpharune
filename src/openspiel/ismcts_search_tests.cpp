@@ -39,6 +39,7 @@
 #include "agents/determinizer.h"
 #include "agents/gumbel.h"
 #include "agents/ismcts_search.h"
+#include "agents/mcts_agent.h"
 #include "agents/search_agent_spec.h"
 #include "core/game_state.h"
 #include "engine/knowledge_tracker.h"
@@ -1511,11 +1512,37 @@ TEST(IsMctsGumbelSearchTest, NonRootPuctAblationAndOptionChecks) {
 
 TEST(SearchAgentSpecParse, SelectCAndGumbelKeys) {
     SearchAgentSpec spec = parseSearchAgentSpec("alpha");
-    EXPECT_EQ(spec.select, "uct");
+    EXPECT_EQ(spec.select, "gumbel");
     EXPECT_FALSE(spec.select_set);
     EXPECT_DOUBLE_EQ(spec.c, kDefaultAgentC);
+    EXPECT_EQ(spec.gumbel_m, 0);  // auto m
+    EXPECT_DOUBLE_EQ(spec.gumbel_c_visit, 50.0);
+    EXPECT_DOUBLE_EQ(spec.gumbel_c_scale, 1.0);
     EXPECT_DOUBLE_EQ(spec.gumbel_scale, 0.0);
+    EXPECT_EQ(spec.gumbel_nonroot, "deterministic");
     EXPECT_TRUE(spec.model.empty());
+
+    // The same defaults apply to a bare ismcts seat, and they reach the
+    // search options the agent is built with.
+    spec = parseSearchAgentSpec("ismcts:sims=8");
+    EXPECT_EQ(spec.select, "gumbel");
+    EXPECT_FALSE(spec.select_set);
+    EXPECT_EQ(spec.gumbel_m, 0);
+    EXPECT_DOUBLE_EQ(spec.gumbel_c_scale, 1.0);
+    EXPECT_DOUBLE_EQ(spec.gumbel_scale, 0.0);
+    EXPECT_EQ(spec.gumbel_nonroot, "deterministic");
+    const IsMctsSearchOptions from_spec = searchOptionsFromSpec(spec, true);
+    EXPECT_EQ(from_spec.policy, SelectionPolicy::Gumbel);
+    EXPECT_EQ(from_spec.gumbel_m, 0);
+    EXPECT_DOUBLE_EQ(from_spec.gumbel_c_visit, 50.0);
+    EXPECT_DOUBLE_EQ(from_spec.gumbel_c_scale, 1.0);
+    EXPECT_DOUBLE_EQ(from_spec.gumbel_scale, 0.0);
+    EXPECT_EQ(from_spec.gumbel_nonroot, GumbelNonRoot::Deterministic);
+
+    // uct and puct remain selectable.
+    spec = parseSearchAgentSpec("alpha:select=uct");
+    EXPECT_EQ(spec.select, "uct");
+    EXPECT_TRUE(spec.select_set);
 
     spec = parseSearchAgentSpec("alpha:sims=16,select=gumbel,det=weighted");
     EXPECT_EQ(spec.select, "gumbel");
@@ -1556,9 +1583,19 @@ TEST(SearchAgentSpecParse, RejectsSelectAndGumbelKeysInTheWrongPlace) {
     };
     rejects("mcts:sims=5,select=gumbel", "select= applies only");
     rejects("mcts:sims=5,c=2", "select= applies only");
-    rejects("ismcts:sims=8,m=4", "need select=gumbel");
-    rejects("alpha:gscale=1", "need select=gumbel");
+    // Default select is already gumbel, so Gumbel-only keys are accepted
+    // without writing select=gumbel. They are still rejected on uct/puct.
+    {
+        const SearchAgentSpec m = parseSearchAgentSpec("ismcts:sims=8,m=4");
+        EXPECT_EQ(m.select, "gumbel");
+        EXPECT_FALSE(m.select_set);
+        EXPECT_EQ(m.gumbel_m, 4);
+        const SearchAgentSpec g = parseSearchAgentSpec("alpha:gscale=1");
+        EXPECT_EQ(g.select, "gumbel");
+        EXPECT_DOUBLE_EQ(g.gumbel_scale, 1.0);
+    }
     rejects("alpha:select=uct,c_visit=50", "need select=gumbel");
+    rejects("alpha:select=puct,m=4", "need select=gumbel");
     rejects("ismcts:sims=8,select=bayes", "select must be");
     rejects("alpha:model=", "non-empty path");
     rejects("ismcts:sims=8,model=/tmp/x.pt", "model= applies only");
@@ -1573,6 +1610,41 @@ TEST(SearchAgentSpecParse, RejectsSelectAndGumbelKeysInTheWrongPlace) {
     EXPECT_EQ(appendSearchSelect("alpha:sims=8,select=uct", "gumbel"), "alpha:sims=8,select=uct");
     EXPECT_EQ(appendSearchSelect("alpha", "puct"), "alpha:select=puct");
 }
+
+
+TEST(SearchAgentSpecParse, CNeedsExplicitSelectWhenDefaultIsGumbel) {
+    auto rejects = [](const std::string& spec, const std::string& needle) {
+        try {
+            parseSearchAgentSpec(spec);
+            ADD_FAILURE() << spec << " was accepted";
+        } catch (const std::invalid_argument& e) {
+            EXPECT_NE(std::string(e.what()).find(needle), std::string::npos)
+                << spec << ": " << e.what();
+        }
+    };
+    // Implicit default is gumbel: c= must not silently run Gumbel.
+    rejects("ismcts:sims=50,c=1.4", "it needs select=uct or select=puct");
+    rejects("alpha:c=3", "it needs select=uct or select=puct");
+    rejects("ismcts:sims=50,c=1.4", "c= is UCT's exploration constant");
+
+    SearchAgentSpec s = parseSearchAgentSpec("ismcts:sims=50,select=uct,c=1.4");
+    EXPECT_EQ(s.select, "uct");
+    EXPECT_TRUE(s.select_set);
+    EXPECT_DOUBLE_EQ(s.c, 1.4);
+
+    s = parseSearchAgentSpec("alpha:select=puct,c=1.25");
+    EXPECT_EQ(s.select, "puct");
+    EXPECT_TRUE(s.select_set);
+    EXPECT_DOUBLE_EQ(s.c, 1.25);
+
+    // Explicit select=gumbel,c= stays accepted: c is stored and used only
+    // if nonroot=puct (same as before this check).
+    s = parseSearchAgentSpec("alpha:select=gumbel,c=1.4");
+    EXPECT_EQ(s.select, "gumbel");
+    EXPECT_TRUE(s.select_set);
+    EXPECT_DOUBLE_EQ(s.c, 1.4);
+}
+
 
 /// The opponent's Chosen Champion as `observer` sees it before a redraw:
 /// its object, its card def, and whether it is floating (identity known,
