@@ -47,6 +47,7 @@ namespace test_review_fix_perf_engine {
 using namespace riftbound;
 using riftbound::test::CardTestFixture;
 using riftbound::test::EnginePathAgent;
+using riftbound::test::kShipyardSkulker;
 
 // ─── 6.1: a log line nobody reads is not built ──────────────────────────────
 
