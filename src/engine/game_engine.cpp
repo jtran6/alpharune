@@ -5289,12 +5289,15 @@ void GameEngine::resolvePermanent(const ChainItem& item) {
     // Units enter exhausted (CR 143.4) unless Accelerate / an "enters ready" effect
     if (card.isUnit()) {
         bool enters_ready = false;
-        // Accelerate (CR 805.1.a): "You may pay [1] and 1 Power as an
+        // Accelerate (CR 805.1.b): "As you play me, you may pay [1][C] as an
         // additional cost. If you do, I enter ready."
-        //   • CR 805.1.a.1 — single-domain unit: Power must match the
-        //     unit's domain.
-        //   • CR 805.1.a.2 — multi-domain or no-domain unit: Power may be
-        //     any domain (i.e., [A]).
+        //   • CR 805.1.b.1 — a unit with one or more domains (multi-domain
+        //     included): the Power must match one of THAT unit's domains.
+        //   • CR 805.1.b.2 — a unit with no domain: the Power may be of any
+        //     domain (i.e., [A]).
+        // (The pre-October 805.1.a.2 let a multi-domain unit pay [A]; the
+        // current rules don't. decideAccelerate / offerAccelerateOnItsOwn
+        // pay it with the unit's own Domains; test_accelerate_domains.cpp.)
         // The "you may" makes this OPTIONAL — surfaced as a yes/no
         // decision to the agent. (Previously auto-applied whenever
         // affordable, which silently spent the player's energy + rune
