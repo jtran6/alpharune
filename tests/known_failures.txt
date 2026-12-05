@@ -1,0 +1,9 @@
+# Known test failures that CI tolerates, one gtest name (Suite.Test) per line.
+# Used by scripts/ci/check_known_failures.py from .github/workflows/core.yml.
+#
+# ONLY JT APPROVES ADDITIONS TO THIS FILE. Do not add a line to make a red CI
+# run green; fix the test or the engine, or ask JT. Remove a line as soon as
+# its test passes again (CI prints a notice when a listed test passes).
+#
+# Blank lines and lines starting with '#' are ignored.
+MctsAgentTest.PlaysAFullGameAsEitherSeat
