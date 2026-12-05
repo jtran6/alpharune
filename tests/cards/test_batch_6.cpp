@@ -32,7 +32,6 @@ constexpr CardDefId kImmortalPhoenix = 37;
 constexpr CardDefId kReinforce = 62;
 constexpr CardDefId kPromisingFuture = 115;
 constexpr CardDefId kDazzlingAurora = 160;
-constexpr CardDefId kShipyardSkulker = 175;   // unit, [3], 3 [M], no text
 constexpr CardDefId kAcceptableLosses = 179;
 constexpr CardDefId kWhirlwind = 187;
 constexpr CardDefId kSoulgorger = 196;

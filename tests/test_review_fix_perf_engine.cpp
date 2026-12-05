@@ -1350,7 +1350,6 @@ TEST_F(PerfEngineOffBoard, PurifierGivesAssaultOnlyThroughEquipmentOnTheBoard) {
 /// at once — no cleanup, no aura pass in between.
 class PerfEngineLeaveBoard : public PerfEngineOffBoard {
 protected:
-    static constexpr CardDefId kShipyardSkulker = 175;   // unit, 3 [M], no text
 
     /// A unit of P2's that P1 controls until end of turn, with every status,
     /// counter and "this turn" modification on it and an Equipment attached.

@@ -9,7 +9,6 @@
 namespace riftbound::test {
 namespace test_radiance_review {
 
-constexpr CardDefId kShipyardSkulker = 175;  // 3 [M], no text
 
 class RadianceReview : public CardTestFixture {
 protected:
