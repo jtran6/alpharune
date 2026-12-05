@@ -10,8 +10,8 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: core-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -19,13 +19,18 @@ permissions:
 env:
   GOLDEN_SHA256: 6b77bf799486ce79c87863d20c9a110682f676b9991f17c791bdd03696ed0a12
   BUILD_JOBS: "4"
+  CC: gcc-14
+  CXX: g++-14
 
 jobs:
   core:
-    # Pinned, not ubuntu-latest: latest is now Ubuntu 26.04 (Boost 1.90, no
-    # boost_system component), and CMakeLists.txt still asks for it.
+    # Pinned to ubuntu-24.04, not ubuntu-latest. As of 2026-12, latest is
+    # Ubuntu 26.04 with Boost 1.90, which has no boost_system component, and
+    # CMakeLists.txt still asks for it. PR B (chore/cheap-guards) will drop
+    # Boost `system` from find_package; once that lands, test this workflow
+    # on an explicit ubuntu-26.04 label, not ubuntu-latest.
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -41,13 +46,14 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            cmake ninja-build g++ git ccache python3 \
+            cmake ninja-build gcc-14 g++-14 git ccache python3 \
             libboost-all-dev nlohmann-json3-dev
-          g++ --version
+          g++-14 --version
+          gcc-14 --version
           cmake --version
 
-      - name: Cache ccache
-        uses: actions/cache@v4
+      - name: Restore ccache
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/ccache
           key: ccache-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'src/openspiel/CMakeLists.txt') }}-${{ github.sha }}
@@ -61,8 +67,12 @@ jobs:
           # PCH off, as in the local build config, and plain ccache is then safe
           # (see CLAUDE.md on ccache + PCH). OpenSpiel, abseil and GoogleTest are
           # cloned by CMake into build/_deps.
+          # CXX/CC are g++-14/gcc-14 (job env); also pass them explicitly so
+          # CMake does not pick /usr/bin/c++ (GCC 13 on ubuntu-24.04).
           cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=gcc-14 \
+            -DCMAKE_CXX_COMPILER=g++-14 \
             -DRIFTBOUND_BUILD_LIBTORCH=OFF \
             -DRIFTBOUND_USE_PCH=OFF \
             -DRIFTBOUND_BUILD_JOBS=${BUILD_JOBS} \
@@ -75,6 +85,13 @@ jobs:
           echo "build seconds: $(( $(date +%s) - start ))"
           ccache --show-stats || true
 
+      - name: Save ccache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'src/openspiel/CMakeLists.txt') }}-${{ github.sha }}
+
       - name: riftbound_tests
         run: |
           set -u
@@ -85,7 +102,7 @@ jobs:
           rc=$?
           set -e
           python3 scripts/ci/check_known_failures.py --known tests/known_failures.txt \
-            --name riftbound_tests --exit-code "$rc" riftbound_tests.xml
+            --name riftbound_tests --min 4000 --exit-code "$rc" riftbound_tests.xml
 
       - name: riftbound_openspiel_tests
         run: |
@@ -97,7 +114,7 @@ jobs:
           rc=$?
           set -e
           python3 scripts/ci/check_known_failures.py --known tests/known_failures.txt \
-            --name riftbound_openspiel_tests --exit-code "$rc" riftbound_openspiel_tests.xml
+            --name riftbound_openspiel_tests --min 60 --exit-code "$rc" riftbound_openspiel_tests.xml
 
       - name: Upload test reports
         if: always()
