@@ -352,7 +352,7 @@ void ChainManager::stepFinalize(
 
 bool ChainManager::stepExecuteAndPass(AgentQuery query_agent,
                                       ClosedActionsGen gen_closed_actions) {
-    // Controller of newest finalized item gets Priority first (CR 337.1.b.3)
+    // Controller of newest finalized item gets Priority first (CR 337.1.b)
     auto* top = state_.chain.newest();
     assert(top && "stepExecuteAndPass called with empty chain");
 

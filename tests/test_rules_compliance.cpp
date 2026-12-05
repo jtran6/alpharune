@@ -576,7 +576,7 @@ TEST_F(RulesComplianceTest, EffectScoring_RespectsCantGainPoints) {
 }
 
 TEST_F(RulesComplianceTest, EffectScoring_WinsImmediatelyAtVictoryScore) {
-    // CR 466.1.a.1: points from effects have no Winning Point restriction.
+    // CR 473.1.a.1: points from effects have no Winning Point restriction.
     makeEngine();
     setLegend(P1); setLegend(P2);
     EffectExecutor exec(s(), events, card_db, &card_registry);

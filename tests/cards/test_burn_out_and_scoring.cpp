@@ -1,6 +1,6 @@
 /// @file test_burn_out_and_scoring.cpp
-/// CR-level unit tests for Burn Out (CR 431) and Winning Point scoring
-/// rules (CR 466.1.b). These exercise game-state boundaries that are
+/// CR-level unit tests for Burn Out (CR 432) and Winning Point scoring
+/// rules (CR 473.1.b). These exercise game-state boundaries that are
 /// expensive to hit organically in MCTS replays.
 ///
 /// CRs covered:
@@ -56,7 +56,7 @@ protected:
     }
 };
 
-// ─── CR 431.2 — Burn Out: opponent gains 1, not self -1 ─────────────────────
+// ─── CR 432.2 — Burn Out: opponent gains 1, not self -1 ─────────────────────
 
 TEST_F(BurnOutScoringTest, BurnOut_OpponentGainsPoint_SelfScoreUnchanged) {
     // P1 deck empty, trash has 3 cards; P1 must draw 1.
@@ -86,7 +86,7 @@ TEST_F(BurnOutScoringTest, BurnOut_OpponentGainsPoint_SelfScoreUnchanged) {
 }
 
 TEST_F(BurnOutScoringTest, BurnOut_AtScoreZero_OpponentStillGainsPoint) {
-    // CR 431.2.c has no floor: opp +1 even when burning-out player is at 0.
+    // CR 432.2.c has no floor: opp +1 even when burning-out player is at 0.
     auto t1 = addToDeck(P1, 1);
     state.player(P1).main_deck.clear();
     state.getObject(t1).zone = ZoneType::Trash;
@@ -102,7 +102,7 @@ TEST_F(BurnOutScoringTest, BurnOut_AtScoreZero_OpponentStillGainsPoint) {
 }
 
 TEST_F(BurnOutScoringTest, BurnOut_BringsOpponentToVictoryScore_OpponentWinsImmediately) {
-    // CR 431.3: burn-out point that puts opp at >= victory_score with more
+    // CR 432.3: burn-out point that puts opp at >= victory_score with more
     // points than us wins the game immediately, no cleanup wait.
     auto t1 = addToDeck(P1, 1);
     state.player(P1).main_deck.clear();
@@ -225,10 +225,10 @@ TEST_F(BurnOutScoringTest, Hold_ScoredWhenUnitSurvivesBeginningStep) {
     EXPECT_EQ(s.player(P1).score, 1);
 }
 
-// ─── CR 431.1.c — Reveal beyond deck does NOT cause Burn Out ────────────────
+// ─── CR 432.1.c — Reveal beyond deck does NOT cause Burn Out ────────────────
 
 TEST_F(BurnOutScoringTest, RevealUntil_EmptyDeck_DoesNotBurnOut) {
-    // CR 431.1.c.1: reveal-beyond-deck ignores subsequent instructions and
+    // CR 432.1.c.1: reveal-beyond-deck ignores subsequent instructions and
     // does NOT cause a Burn Out, even if those instructions would move
     // cards between zones.
     state.player(P1).score = 3;
@@ -275,7 +275,7 @@ TEST_F(BurnOutScoringTest, RevealUntil_AllNonUnits_NoMatch_NoBurnOut) {
 // ─── Dazzling Aurora-on-empty-deck (composes 431.1.c with revealUntil) ──────
 
 TEST_F(BurnOutScoringTest, DazzlingAurora_EmptyDeck_SilentNoOp) {
-    // CR 431.1.c.1: Aurora reveals until a unit is found. Empty deck
+    // CR 432.1.c.1: Aurora reveals until a unit is found. Empty deck
     // means zero reveals — the banish + play-ignoring-cost subsequent
     // instructions are ignored, and crucially no burn out is triggered
     // (Aurora doesn't draw, it reveals).
@@ -298,6 +298,9 @@ TEST_F(BurnOutScoringTest, DazzlingAurora_EmptyDeck_SilentNoOp) {
     EXPECT_EQ(state.player(P1).trash.size(), 1u);  // untouched
 }
 
+// TODO(cr-cite): CR 466.1.b.1 is pre-2026-10 numbering and its
+//   Hold/Winning-Point wording was removed; candidates: CR 473.1.a.1
+//   (non-Conquer points are not restricted), CR 473.1.b.
 // ─── CR 466.1.b.1 — Hold at penultimate always grants Winning Point ─────────
 
 TEST_F(BurnOutScoringTest, ScoreHold_AtPenultimate_AlwaysGrantsWinningPoint) {
@@ -313,7 +316,7 @@ TEST_F(BurnOutScoringTest, ScoreHold_AtPenultimate_AlwaysGrantsWinningPoint) {
     EXPECT_EQ(s.winner, P1);
 }
 
-// ─── CR 466.1.b.2 — Conquer at penultimate path A: all BFs scored → WP ──────
+// ─── CR 473.1.b.1 — Conquer at penultimate path A: all BFs scored → WP ──────
 
 TEST_F(BurnOutScoringTest, ScoreConquer_AtPenultimate_AllBFsScored_GrantsWinningPoint) {
     makeEngineAndSeedBattlefields();
@@ -330,7 +333,7 @@ TEST_F(BurnOutScoringTest, ScoreConquer_AtPenultimate_AllBFsScored_GrantsWinning
     EXPECT_EQ(s.winner, P1);
 }
 
-// ─── CR 466.1.b.2 — Conquer at penultimate path B: not all BFs → draw 1 ─────
+// ─── CR 473.1.b.1 — Conquer at penultimate path B: not all BFs → draw 1 ─────
 
 TEST_F(BurnOutScoringTest,
        ScoreConquer_AtPenultimate_NotAllBFsScored_DrawsCardInsteadOfWinningPoint) {
@@ -379,7 +382,7 @@ TEST_F(BurnOutScoringTest,
     EXPECT_FALSE(s.game_over);
 }
 
-// ─── CR 466.1.b — score below penultimate: no winning-point gate at all ─────
+// ─── CR 473.1.b — score below penultimate: no winning-point gate at all ─────
 
 TEST_F(BurnOutScoringTest, ScoreConquer_BelowPenultimate_AlwaysScoresRegardless) {
     makeEngineAndSeedBattlefields();
@@ -393,7 +396,7 @@ TEST_F(BurnOutScoringTest, ScoreConquer_BelowPenultimate_AlwaysScoresRegardless)
     EXPECT_FALSE(s.game_over);
 }
 
-// ─── CR 465 — Same BF can't be scored twice in one turn ─────────────────────
+// ─── CR 472 — Same BF can't be scored twice in one turn ─────────────────────
 
 TEST_F(BurnOutScoringTest, ScoreConquer_SameBFTwice_SecondCallIsNoOp) {
     makeEngineAndSeedBattlefields();
@@ -529,8 +532,8 @@ TEST_F(BurnOutScoringTest, FirstPlayerFirstTurn_DrawsInOneVersusOne) {
     // Phase of the game." The player going first draws as usual (CR
     // 315.4.b). "The player going first does not draw a card during their
     // first Draw Phase" is the text of 489.7 / 490.7 / 491.7 (multiplayer).
-    // (Testing phase G1. Old expectation: no draw, citing "CR 482.7" — the
-    // multiplayer rule under its old number, applied to 1v1.)
+    // (Testing phase G1. Old expectation: no draw, citing the multiplayer
+    // rule under its old number 482.7 — now CR 489.7 — applied to 1v1.)
     makeEngineAndSeedBattlefields();
     auto& s = *eng_state();
     s.turn.turn_player = P1;

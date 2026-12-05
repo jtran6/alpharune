@@ -139,7 +139,7 @@ struct PlayerState {
     // This player's battlefield-deck candidates (CardDefIds, NOT
     // GameObjectIds — these aren't instantiated as runtime objects
     // until selection). Used during setup to offer a `ChooseBattlefield`
-    // decision per CR 480.5 / 481.5, and consumed afterwards. The
+    // decision per CR 487.5 / 488.5, and consumed afterwards. The
     // renderer reads this to label the candidates by their printed
     // card name in the legal-action UI; Intent::battlefield_pool_index
     // is an index into this vector.
@@ -540,11 +540,11 @@ struct BattlefieldState {
     std::optional<PlayerId> defender;
     CombatPhase combat_phase = CombatPhase::None;
 
-    // Token tracking (CR 438, 439)
+    // Token tracking (CR 439, 440)
     bool is_token = false;
     std::optional<GameObjectId> replaced_card;  // original in banishment
     bool was_replaced = false;
-    // The objects this slot held before a Replace or a swap back (CR 438,
+    // The objects this slot held before a Replace or a swap back (CR 439,
     // 439.7.a). "The replacing token is treated as the same Game Object as
     // the card or token it replaced for the purposes of Game Effects that
     // target or reference that game object" (CR 439.1.a): an ability of the
@@ -722,6 +722,9 @@ struct ChainItem {
 
     // Classification
     bool is_spell = false;        // true for spells (go to trash on resolve)
+    // TODO(cr-cite): CR 337.1.c is pre-2026-10 numbering ("permanents resolve
+    //   on finalize"); candidates: CR 337.2, CR 359.2, CR 401.2. Re-read 337
+    //   before renumbering.
     bool is_permanent = false;    // true for units/gear (resolve on finalize, CR 337.1.c)
     bool is_ability = false;      // true for activated/triggered abilities
 
@@ -1056,7 +1059,7 @@ struct TriggerEventScope {
     }
 };
 
-// ─── Delayed Abilities (CR 389-392) ─────────────────────────────────────────
+// ─── Delayed Abilities (CR 390-393) ─────────────────────────────────────────
 
 struct DelayedAbility {
     GameObjectId source = kInvalidId;     // card that created this
@@ -1159,7 +1162,7 @@ struct GameState {
     // engine/knowledge_tracker.h, read only through KnowledgeView.
     KnowledgeState knowledge;
 
-    // Delayed abilities (Phase 5, CR 389-392)
+    // Delayed abilities (Phase 5, CR 390-393)
     std::vector<DelayedAbility> delayed_abilities;
 
     /// How many Cleanups have run (GameEngine::cleanup increments it once per

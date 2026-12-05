@@ -26,7 +26,7 @@ public:
     // A Deathknell, not a replacement: the bearer dies like any unit (its own
     // Deathknells and "when a friendly unit dies" abilities trigger), and this
     // ability then banishes its card from the trash. A token bearer ceased to
-    // exist as it died (CR 183.1): nothing is banished, nothing is recorded.
+    // exist as it died (CR 186.1): nothing is banished, nothing is recorded.
     TriggerType equippedTriggerType() const override { return TriggerType::WhenIDie; }
     void onEquippedTrigger(CardContext& ctx, GameObjectId unit,
                            const std::vector<GameObjectId>& /*targets*/) override {

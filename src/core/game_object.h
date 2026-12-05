@@ -248,6 +248,9 @@ struct GameObject {
     int attachment_might_bonus = 0;                    // total might bonus from attached gear
     bool is_rules_text_inactive = false;              // gear: rules text inactive while attached (CR 718.2)
 
+    // TODO(cr-cite): CR 700.x is a placeholder, not a rule; candidates:
+    //   CR 756-758 (Untargetability), CR 355 (choosing targets), CR 359.3.e.5
+    //   (illegal targets on resolve).
     // ── Targeting protection (CR 700.x — "can't be chosen by ...") ──
     // Set by the engine during cleanup / aura recalc by consulting the
     // Card's canBeChosenByEnemy() method. Card::enumerateLegalTargets

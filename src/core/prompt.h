@@ -31,8 +31,8 @@ enum class PromptKind : uint8_t {
     Unspecified = 0,   // never offered by the engine (PromptCensus checks it)
 
     // ── The turn ──
-    BattlefieldSetup,  // which battlefield of your list to bring (CR 480.5)
-    Mulligan,          // which cards to set aside (CR 118)
+    BattlefieldSetup,  // which battlefield of your list to bring (CR 487.5)
+    Mulligan,          // which cards to set aside (CR 117)
     MainPhase,         // the turn player's open decision: play, move, activate, end turn
     ChainPriority,     // priority while a chain or a Closed State exists: react or pass
     ShowdownFocus,     // Focus in a showdown: act or pass

@@ -20,7 +20,7 @@ class FixtureContractTest : public CardTestFixture {};
 // The report read: "the engine marks every unit with card_def_id == kInvalidId
 // as a token". It does not: such a unit is an ordinary non-token unit. Killed,
 // it goes to its owner's trash and is listed there; a token would go to
-// banishment and be listed nowhere (CR 183.1).
+// banishment and be listed nowhere (CR 186.1).
 TEST_F(FixtureContractTest, AUnitWithoutACardIdIsNotAToken) {
     auto unit = addUnit(P2, kInvalidId, 2, 0);
     EXPECT_FALSE(state.getObject(unit).isToken());

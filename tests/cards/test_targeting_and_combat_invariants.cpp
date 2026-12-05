@@ -11,7 +11,7 @@
 ///     accumulates; base_might / current_might are unchanged by damage.
 ///     Riftbound has no "Willpower" stat; this is a check against the
 ///     common MTG-brain assumption that damage subtracts from stats.
-///   - "Tank takes lethal first" (CR 460.2.c) — the sortByTankBackline
+///   - "Tank takes lethal first" (CR 467.2.c) — the sortByTankBackline
 ///     reorder in combatDamageStep is the engine's enforcement; verify
 ///     the keyword detection that drives it.
 
@@ -105,7 +105,7 @@ TEST_F(TargetingAndCombatTest, DealDamage_DoesNotReduceBaseMightOrCurrentMight) 
     EXPECT_EQ(state.getObject(unit).current_might, 5);
 }
 
-// ─── Tank keyword detection (the driver of CR 460.2.c ordering) ─────────────
+// ─── Tank keyword detection (the driver of CR 467.2.c ordering) ─────────────
 
 TEST_F(TargetingAndCombatTest, MutatedMouser_HasTankKeyword) {
     // Mutated Mouser [398] is the lone in-deck Tank source across our

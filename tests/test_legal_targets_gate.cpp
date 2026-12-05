@@ -1,4 +1,7 @@
 /// @file test_legal_targets_gate.cpp
+/// TODO(cr-cite): CR 700.x is a placeholder, not a rule; candidates:
+///   CR 756-758 (Untargetability), CR 355 (choosing targets), CR 359.3.e.5
+///   (illegal targets on resolve).
 /// Verifies the universal Card::hasLegalTargets() gate (CR 700.x):
 /// counter spells with no valid chain target are NOT offered as legal
 /// moves. Default impl preserves the historical "needs a board target

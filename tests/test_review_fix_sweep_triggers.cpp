@@ -752,7 +752,7 @@ TEST_F(SweepTriggersTest, RecycleCards_APermanentLeavesTheBoardProperly) {
     EXPECT_FALSE(obj(gear).attached_to.has_value()) << "CR 719.5";
     EXPECT_TRUE(obj(gear).location.has_value()) << "the gear stays on the board";
     EXPECT_TRUE(obj(unit).attachments.empty());
-    EXPECT_FALSE(inDeck(P1, token)) << "a token ceases to exist (CR 183.1)";
+    EXPECT_FALSE(inDeck(P1, token)) << "a token ceases to exist (CR 186.1)";
     EXPECT_FALSE(obj(token).location.has_value());
     EXPECT_NE(std::find(left.begin(), left.end(), unit), left.end());
     EXPECT_NE(std::find(left.begin(), left.end(), token), left.end());

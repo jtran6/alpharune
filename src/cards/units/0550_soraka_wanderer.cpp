@@ -11,7 +11,7 @@
 namespace riftbound {
 namespace {
 
-// "I must be assigned combat damage last." (= [Backline], CR 460.2.c)
+// "I must be assigned combat damage last." (= [Backline], CR 467.2.c)
 // "If another unit you control here would die, if it has less Might than me,
 //  instead heal it, exhaust it, and recall it."
 

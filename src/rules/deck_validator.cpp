@@ -161,7 +161,7 @@ void DeckValidator::checkBattlefields(const DeckSubmission& deck,
                         std::to_string(deck.battlefields.size()));
     }
 
-    // Check unique names (CR 103.4.c)
+    // Check unique names (CR 103.5.c)
     std::set<std::string> bf_names;
     for (auto id : deck.battlefields) {
         const auto& bf = db_.get(id);
@@ -189,7 +189,7 @@ void DeckValidator::checkSideboardSize(const DeckSubmission& deck,
 void DeckValidator::checkDomainIdentity(const DeckSubmission& deck,
                                          ValidationResult& result,
                                          const CardDef& legend) const {
-    // Build legend's domain set (CR 103.1.b)
+    // Build legend's domain set (CR 103.2.b)
     std::set<Domain> legend_domains(legend.domains.begin(), legend.domains.end());
 
     auto checkCard = [&](CardDefId id, const char* source) {

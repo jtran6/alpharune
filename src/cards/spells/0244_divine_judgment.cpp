@@ -104,7 +104,7 @@ private:
 
     // Recycle `cards` (on `p`'s board or in their hand). recycleCards takes a
     // permanent off the board properly: gear comes off first (CR 719.5), a
-    // token ceases to exist instead of entering a deck (CR 183.1), and the
+    // token ceases to exist instead of entering a deck (CR 186.1), and the
     // departure is announced.
     static void recycleAll(CardContext& ctx, PlayerId p, const std::vector<GameObjectId>& cards) {
         if (!cards.empty()) ctx.executor.recycleCards(p, cards);

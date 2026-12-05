@@ -463,7 +463,7 @@ public:
     void exhaustObject(GameObjectId target);
     void channelRunes(PlayerId player, int count, bool enter_exhausted = false);
 
-    // Phase 6q+ — Add abilities (CR 429). Add floating energy / power to
+    // Phase 6q+ — Add abilities (CR 430). Add floating energy / power to
     // a player's rune pool. Floating resources are spent before runes,
     // and the entire pool clears at end of turn (CR 317.2.d already
     // handled by expirationStep::emptyRunePools).
@@ -661,7 +661,7 @@ public:
     BattlefieldId addBattlefieldToken(const std::string& name,
                                        bool accepts_any_inbound);
 
-    /// Replace an existing BF in place with a named token BF (CR 438).
+    /// Replace an existing BF in place with a named token BF (CR 439).
     /// The original BF card moves to its owner's banishment and the
     /// BattlefieldState's `card_object_id` swaps to a fresh token card
     /// with `super_type=Token`. The original is recorded in
