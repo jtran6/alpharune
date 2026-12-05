@@ -117,6 +117,7 @@ endif()
 # differently (Dirichlet blend in IsMctsSearch, libstdc++'s gamma_distribution, ...) and the
 # UCT/PUCT golden (tests/golden/ismcts_uct_puct_a812ed9b.txt, generated without FMA) moves in the last
 # digit. Search output must be identical across toolchains and -march levels, so no fusing.
+# Do not remove: the golden diverges at line 49 without it.
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-ffp-contract=off>")
 endif()
