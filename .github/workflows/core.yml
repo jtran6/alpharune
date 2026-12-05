@@ -7,7 +7,6 @@ on:
   push:
     branches:
       - master
-      - ci/core-dry-run   # TEMPORARY: dry run of this workflow, removed before finishing
   workflow_dispatch:
 
 concurrency:
