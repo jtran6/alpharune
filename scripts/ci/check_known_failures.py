@@ -1,43 +1,99 @@
 #!/usr/bin/env python3
 """Decide whether a gtest run is acceptable given tests/known_failures.txt.
 
-usage: check_known_failures.py --known FILE --name LABEL --exit-code N XML
+usage: check_known_failures.py --known FILE --name BINARY [--min N] --exit-code N XML
 
 Exit 0 only when the binary ran to completion (its XML report exists, parses
-and holds at least one executed test) and every failed test is listed in the
-known-failures file. Anything else exits 1:
+and holds at least one executed test) and all of the following hold:
+  * every failed test is listed for this binary in the known-failures file
+  * every listed entry for this binary appears as a failure in this report
+    (a listed test that passes, is skipped, is disabled, or is missing fails)
+  * the executed-test count is at least the per-binary floor
+Anything else exits 1:
   * XML missing or unparseable  (binary crashed, was killed, or never started)
   * no tests executed
-  * a failed test that is not listed
+  * executed count below the floor
+  * a failed test that is not listed for this binary
+  * a listed entry that did not fail in this binary's report
   * an exit code other than 0 or 1 (signal, abort, timeout)
   * the binary exited non-zero although the XML shows no failure (crash after
     the report was written, a failure outside any test, a bad flag, ...)
-A listed test that now passes (or was not run) only prints a notice.
+  * the binary exited 0 but the report lists failures
+
+Known-file format: one `<binary>: <Suite.Test>` per line. Blank lines and
+lines starting with '#' are ignored.
 """
 import argparse
 import sys
 import xml.etree.ElementTree as ET
 
+# Floors used when --min is omitted. The workflow also passes --min explicitly.
+DEFAULT_MIN = {
+    "riftbound_tests": 4000,
+    "riftbound_openspiel_tests": 60,
+}
 
-def load_known(path):
+
+def load_known(path, binary):
+    """Return the set of Suite.Test names listed for `binary`."""
     names = set()
     with open(path, encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if line and not line.startswith("#"):
-                names.add(line)
+        for lineno, raw in enumerate(f, 1):
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            if ":" not in line:
+                raise ValueError(
+                    f"{path}:{lineno}: expected '<binary>: <Suite.Test>', got {line!r}"
+                )
+            listed_binary, test = line.split(":", 1)
+            listed_binary = listed_binary.strip()
+            test = test.strip()
+            if not listed_binary or not test:
+                raise ValueError(
+                    f"{path}:{lineno}: expected '<binary>: <Suite.Test>', got {line!r}"
+                )
+            if listed_binary == binary:
+                names.add(test)
     return names
+
+
+def classify(case):
+    """Return (name, bucket) where bucket is disabled, skipped, failed, or passed."""
+    name = f'{case.get("classname")}.{case.get("name")}'
+    if case.get("status") == "notrun":
+        return name, "disabled"
+    if case.find("skipped") is not None:
+        return name, "skipped"
+    if case.find("failure") is not None or case.find("error") is not None:
+        return name, "failed"
+    return name, "passed"
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--known", required=True)
-    ap.add_argument("--name", required=True)
+    ap.add_argument("--name", required=True, help="binary name, used to select known entries")
+    ap.add_argument("--min", type=int, default=None,
+                    help="minimum executed tests (default: per-binary floor)")
     ap.add_argument("--exit-code", type=int, required=True)
     ap.add_argument("xml")
     a = ap.parse_args()
 
-    known = load_known(a.known)
+    min_count = a.min if a.min is not None else DEFAULT_MIN.get(a.name)
+    if min_count is None:
+        print(f"[{a.name}] FAIL: no minimum test-count floor (pass --min N)")
+        return 1
+
+    try:
+        known = load_known(a.known, a.name)
+    except OSError as e:
+        print(f"[{a.name}] FAIL: cannot read known-failures file {a.known}: {e}")
+        return 1
+    except ValueError as e:
+        print(f"[{a.name}] FAIL: {e}")
+        return 1
+
     problems = []
 
     try:
@@ -47,42 +103,49 @@ def main():
               f"binary exit code {a.exit_code}. Crash or did not run.")
         return 1
 
-    ran, failed, passed = 0, set(), set()
+    buckets = {"passed": set(), "failed": set(), "disabled": set(), "skipped": set()}
+    present = set()
     for case in root.iter("testcase"):
-        if case.get("status") == "notrun":
-            continue
-        # gtest marks DISABLED_ tests status="notrun"; skipped ones carry <skipped>.
-        if case.find("skipped") is not None:
-            continue
-        name = f'{case.get("classname")}.{case.get("name")}'
-        ran += 1
-        if case.find("failure") is not None or case.find("error") is not None:
-            failed.add(name)
-        else:
-            passed.add(name)
+        name, bucket = classify(case)
+        present.add(name)
+        buckets[bucket].add(name)
 
-    print(f"[{a.name}] executed={ran} passed={len(passed)} failed={len(failed)} "
-          f"exit_code={a.exit_code}")
+    ran = len(buckets["passed"]) + len(buckets["failed"])
+    print(f"[{a.name}] executed={ran} passed={len(buckets['passed'])} "
+          f"failed={len(buckets['failed'])} disabled={len(buckets['disabled'])} "
+          f"skipped={len(buckets['skipped'])} exit_code={a.exit_code}")
+
     if ran == 0:
         problems.append("no tests executed")
+    if ran < min_count:
+        problems.append(f"executed {ran} tests, below the minimum floor of {min_count}")
 
-    unexpected = sorted(failed - known)
-    tolerated = sorted(failed & known)
+    unexpected = sorted(buckets["failed"] - known)
+    tolerated = sorted(buckets["failed"] & known)
     for n in tolerated:
         print(f"[{a.name}] known failure (tests/known_failures.txt): {n}")
     for n in unexpected:
         problems.append(f"unexpected failure: {n}")
-    for n in sorted(known & passed):
-        print(f"[{a.name}] NOTICE: {n} is in known_failures.txt but passed; "
-              "ask JT to remove the line.")
 
-    if a.exit_code != 0 and not failed:
-        problems.append(f"binary exited {a.exit_code} but the report lists no failed test "
-                        "(crash, timeout or failure outside a test)")
+    for n in sorted(known):
+        if n in buckets["failed"]:
+            continue
+        if n in buckets["passed"]:
+            problems.append(f"known failure listed but passed: {n}")
+        elif n in buckets["skipped"]:
+            problems.append(f"known failure listed but skipped: {n}")
+        elif n in buckets["disabled"]:
+            problems.append(f"known failure listed but disabled: {n}")
+        else:
+            problems.append(f"known failure listed but not present in this report: {n}")
+
     if a.exit_code not in (0, 1):
         problems.append(f"binary exit code {a.exit_code} is neither 0 nor 1 "
                         "(gtest exits 1 on test failures; anything else is a crash or kill)")
-    if a.exit_code == 0 and failed:
+    if a.exit_code != 0 and not buckets["failed"]:
+        problems.append(f"binary exited {a.exit_code} but the report lists no failed test "
+                        "(crash, timeout or failure outside a test)")
+    if a.exit_code == 0 and buckets["failed"]:
         problems.append("binary exited 0 but the report lists failures")
 
     if problems:
