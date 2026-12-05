@@ -1,0 +1,127 @@
+name: core
+
+# Builds and runs the LibTorch-free test binaries. Non-required check: it is
+# not part of branch protection.
+on:
+  pull_request:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  GOLDEN_SHA256: 6b77bf799486ce79c87863d20c9a110682f676b9991f17c791bdd03696ed0a12
+  BUILD_JOBS: "4"
+  CC: gcc-14
+  CXX: g++-14
+
+jobs:
+  core:
+    # Pinned to ubuntu-24.04, not ubuntu-latest. As of 2026-12, latest is
+    # Ubuntu 26.04 with Boost 1.90, which has no boost_system component, and
+    # CMakeLists.txt still asks for it. PR B (chore/cheap-guards) will drop
+    # Boost `system` from find_package; once that lands, test this workflow
+    # on an explicit ubuntu-26.04 label, not ubuntu-latest.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Golden file is byte-identical
+        run: |
+          set -euo pipefail
+          actual=$(sha256sum tests/golden/ismcts_uct_puct_a812ed9b.txt | cut -d' ' -f1)
+          echo "expected $GOLDEN_SHA256"
+          echo "actual   $actual"
+          test "$actual" = "$GOLDEN_SHA256"
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build gcc-14 g++-14 git ccache python3 \
+            libboost-all-dev nlohmann-json3-dev
+          g++-14 --version
+          gcc-14 --version
+          cmake --version
+
+      - name: Restore ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'src/openspiel/CMakeLists.txt') }}-${{ github.sha }}
+          restore-keys: |
+            ccache-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'src/openspiel/CMakeLists.txt') }}-
+            ccache-${{ runner.os }}-
+
+      - name: Configure
+        run: |
+          ccache --max-size=2G
+          # PCH off, as in the local build config, and plain ccache is then safe
+          # (see CLAUDE.md on ccache + PCH). OpenSpiel, abseil and GoogleTest are
+          # cloned by CMake into build/_deps.
+          # CXX/CC are g++-14/gcc-14 (job env); also pass them explicitly so
+          # CMake does not pick /usr/bin/c++ (GCC 13 on ubuntu-24.04).
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=gcc-14 \
+            -DCMAKE_CXX_COMPILER=g++-14 \
+            -DRIFTBOUND_BUILD_LIBTORCH=OFF \
+            -DRIFTBOUND_USE_PCH=OFF \
+            -DRIFTBOUND_BUILD_JOBS=${BUILD_JOBS} \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+
+      - name: Build
+        run: |
+          start=$(date +%s)
+          cmake --build build -j"${BUILD_JOBS}" --target riftbound_tests riftbound_openspiel_tests
+          echo "build seconds: $(( $(date +%s) - start ))"
+          ccache --show-stats || true
+
+      - name: Save ccache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'src/openspiel/CMakeLists.txt') }}-${{ github.sha }}
+
+      - name: riftbound_tests
+        run: |
+          set -u
+          rm -f riftbound_tests.xml
+          export RIFTBOUND_ROOT="$GITHUB_WORKSPACE"
+          set +e
+          (cd build && ./riftbound_tests --gtest_output=xml:"$GITHUB_WORKSPACE/riftbound_tests.xml")
+          rc=$?
+          set -e
+          python3 scripts/ci/check_known_failures.py --known tests/known_failures.txt \
+            --name riftbound_tests --min 4000 --exit-code "$rc" riftbound_tests.xml
+
+      - name: riftbound_openspiel_tests
+        run: |
+          set -u
+          rm -f riftbound_openspiel_tests.xml
+          export RIFTBOUND_ROOT="$GITHUB_WORKSPACE"
+          set +e
+          ./build/src/openspiel/riftbound_openspiel_tests --gtest_output=xml:"$GITHUB_WORKSPACE/riftbound_openspiel_tests.xml"
+          rc=$?
+          set -e
+          python3 scripts/ci/check_known_failures.py --known tests/known_failures.txt \
+            --name riftbound_openspiel_tests --min 60 --exit-code "$rc" riftbound_openspiel_tests.xml
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gtest-xml
+          path: |
+            riftbound_tests.xml
+            riftbound_openspiel_tests.xml
+          if-no-files-found: ignore
