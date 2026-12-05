@@ -41,7 +41,6 @@ constexpr CardDefId kImperialDecree = 221;    // "When any unit takes damage thi
 constexpr CardDefId kGloomist = 785;          // legend: "When you or an ally hold, you may exhaust me to draw 1."
 constexpr CardDefId kSivirAmbitious = 441;    // "When I conquer after an attack, if you assigned 5 or more excess damage ..., you may deal that much to an enemy unit."
 constexpr CardDefId kYetiBrawler = 580;       // "When I conquer, if you assigned 3 or more excess damage, play two Gold gear tokens exhausted."
-constexpr CardDefId kSkulker = 175;           // a plain unit, deck filler
 constexpr CardDefId kMechanizedMenace = 551;  // legend: "Your Mechs have [Shield]."
 constexpr CardDefId kSivirMercenary = 464;    // "If you've spent at least [A][A] this turn, I have +2 [M] and [Ganking]."
 
@@ -617,7 +616,7 @@ TEST_F(Batch2Combat, D5_ControlOfABattlefieldWithoutUnitsIsLostInTheOpenStateOfA
     state.battlefields[1].controller = P2;
     auto confront = addToHand(P1, kConfront);
     state.player(P1).rune_pool.energy = 2;
-    addToDeck(P1, kSkulker);
+    addToDeck(P1, kShipyardSkulker);
     stageCombat(0, P1);
     Watcher p1, p2;
     std::vector<std::optional<PlayerId>> controller_at_p2_focus;
@@ -648,7 +647,7 @@ TEST_F(Batch2Combat, D5_ControlOfABattlefieldWithoutUnitsIsLostInTheOpenStateOfA
     state.battlefields[1].controller = P2;
     auto confront = addToHand(P1, kConfront);
     state.player(P1).rune_pool.energy = 2;
-    addToDeck(P1, kSkulker);
+    addToDeck(P1, kShipyardSkulker);
     Watcher p1, p2;
     std::vector<std::optional<PlayerId>> controller_at_p2_focus;
     p1.act = [&](const std::vector<Intent>& legal) -> std::optional<Intent> {
@@ -747,7 +746,7 @@ TEST_F(Batch2Combat, D72_BothBattlefieldsAreHeldBeforeAnyHoldAbilityIsGivenPrior
         state.battlefields[bf].controller = P1;
         addUnit(P1, kInvalidId, 2, bf);
     }
-    for (int i = 0; i < 3; ++i) addToDeck(P1, kSkulker);
+    for (int i = 0; i < 3; ++i) addToDeck(P1, kShipyardSkulker);
     Watcher p1(EnginePathAgent::accepting()), p2;
     std::vector<int> score_at_priority;
     auto look = [&](const std::vector<Intent>& legal) {

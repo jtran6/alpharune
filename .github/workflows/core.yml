@@ -25,10 +25,13 @@ env:
 jobs:
   core:
     # Pinned to ubuntu-24.04, not ubuntu-latest. As of 2026-12, latest is
-    # Ubuntu 26.04 with Boost 1.90, which has no boost_system component, and
-    # CMakeLists.txt still asks for it. PR B (chore/cheap-guards) will drop
-    # Boost `system` from find_package; once that lands, test this workflow
-    # on an explicit ubuntu-26.04 label, not ubuntu-latest.
+    # Ubuntu 26.04. The Boost `system` component has already been dropped
+    # (this PR); Boost.System has been header-only since 1.69, so that is
+    # no longer the reason to stay on 24.04. A 26.04 dry-run still failed
+    # IsMctsGoldenTest.UctAndPuctMatchA812ed9b (search output diverges from
+    # the golden at line 49). That is under investigation; do not unpin
+    # until it is resolved. When retesting, use the explicit ubuntu-26.04
+    # label, not ubuntu-latest.
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
