@@ -9,6 +9,7 @@ known-failures file. Anything else exits 1:
   * XML missing or unparseable  (binary crashed, was killed, or never started)
   * no tests executed
   * a failed test that is not listed
+  * an exit code other than 0 or 1 (signal, abort, timeout)
   * the binary exited non-zero although the XML shows no failure (crash after
     the report was written, a failure outside any test, a bad flag, ...)
 A listed test that now passes (or was not run) only prints a notice.
@@ -78,6 +79,9 @@ def main():
     if a.exit_code != 0 and not failed:
         problems.append(f"binary exited {a.exit_code} but the report lists no failed test "
                         "(crash, timeout or failure outside a test)")
+    if a.exit_code not in (0, 1):
+        problems.append(f"binary exit code {a.exit_code} is neither 0 nor 1 "
+                        "(gtest exits 1 on test failures; anything else is a crash or kill)")
     if a.exit_code == 0 and failed:
         problems.append("binary exited 0 but the report lists failures")
 
