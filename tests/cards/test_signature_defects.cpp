@@ -52,7 +52,6 @@ protected:
     static constexpr CardDefId kArmory = 23;
     static constexpr CardDefId kMordekaiser = 970;
     static constexpr CardDefId kElderDragon = 680;
-    static constexpr CardDefId kShipyardSkulker = 175;  // 3 [M], no text
 
     GameObject& o(GameObjectId id) { return state.getObject(id); }
 

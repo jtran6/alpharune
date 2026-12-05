@@ -39,7 +39,10 @@ def card_def(inv, name):
 
 def replay_cmd(fn):
     d1, d2, s, a1, a2 = fn[:-4].split("__")
-    fix = lambda a: a.replace("ismcts-sims", "ismcts:sims=").replace("mcts-sims", "mcts:sims=")
+    # Old log names ("ismcts-sims50") predate the Gumbel default (PR #68): they
+    # were UCT games, so pin select=uct or the replay would run Gumbel and not
+    # reproduce the traced game. Plain mcts takes no select= (it is rejected).
+    fix = lambda a: a.replace("ismcts-sims", "ismcts:select=uct,sims=").replace("mcts-sims", "mcts:sims=")
     p = lambda d: (f"<sb>/{d}.txt" if d.endswith("_sb") else f"decks/{d}.txt")
     return (f"./build/riftbound --deck1 {p(d1)} --deck2 {p(d2)} --seed {s[1:]} "
             f"--agent1 {fix(a1)} --agent2 {fix(a2)} --trace --debug")

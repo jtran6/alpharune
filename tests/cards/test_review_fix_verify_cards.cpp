@@ -196,7 +196,6 @@ constexpr CardDefId kAhri119 = 119;
 constexpr CardDefId kMobilize = 134;
 constexpr CardDefId kSealOfStrength163 = 163;
 constexpr CardDefId kSett164 = 164;
-constexpr CardDefId kShipyardSkulker = 175;    // unit, [3], 3 [M], no text
 constexpr CardDefId kYasuo205 = 205;
 constexpr CardDefId kSpectralMatron = 226;
 constexpr CardDefId kKarma235 = 235;

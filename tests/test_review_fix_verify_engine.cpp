@@ -57,7 +57,6 @@ constexpr CardDefId kVolibearFurious = 41;
 
 constexpr CardDefId kUdyrWildman = 157;
 constexpr CardDefId kHarnessedDragon = 234;
-constexpr CardDefId kShipyardSkulker = 175;   // unit, [3], 3 [M], no text
 constexpr CardDefId kSpiritsRefuge = 63;
 constexpr CardDefId kAllay = 603;
 constexpr CardDefId kJayceManOfProgress = 406;

@@ -25,7 +25,6 @@ namespace riftbound::test::batch_4b {
 constexpr CardDefId kImmortalPhoenix = 37;
 constexpr CardDefId kVoidSeeker = 24;
 constexpr CardDefId kTimeWarp = 122;
-constexpr CardDefId kShipyardSkulker = 175;
 constexpr CardDefId kTideturner = 199;
 constexpr CardDefId kHiddenBlade = 213;
 constexpr CardDefId kFacebreaker = 220;

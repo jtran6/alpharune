@@ -974,7 +974,6 @@ TEST_F(HiddenOrderLeakCards, LunarBoon_TheOpponentReadsNoCardItDrawsOrKeeps) {
     constexpr CardDefId kLunarBoon = 687;
     constexpr CardDefId kIncinerate = 301;
     constexpr CardDefId kDauntlessVanguard = 415;
-    constexpr CardDefId kShipyardSkulker = 175;
     constexpr CardDefId kLoyalPoro = 718;
     addToDeck(PlayerId::Player1, kIncinerate);
     addToDeck(PlayerId::Player1, kShipyardSkulker);   // drawn
@@ -1004,7 +1003,6 @@ TEST_F(HiddenOrderLeakCards, LunarBoon_TheOpponentReadsNoCardItDrawsOrKeeps) {
 TEST_F(HiddenOrderLeakCards, StackedDeck_TheOpponentReadsNoCardLookedAt) {
     constexpr CardDefId kStackedDeck = 183;
     constexpr CardDefId kDauntlessVanguard = 415;
-    constexpr CardDefId kShipyardSkulker = 175;
     constexpr CardDefId kLoyalPoro = 718;
     addToDeck(PlayerId::Player1, kDauntlessVanguard);
     addToDeck(PlayerId::Player1, kShipyardSkulker);

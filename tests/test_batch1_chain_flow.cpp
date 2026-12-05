@@ -31,7 +31,6 @@ constexpr CardDefId kFioraWorthy = 500;       // "When a unit you control become
 constexpr CardDefId kDianaLunari = 641;       // "When a showdown begins here, you may pay [1] to ..."
 constexpr CardDefId kSacrifice = 735;         // "As an additional cost ..., kill a friendly [Mighty] unit. Draw 2 ..."
 constexpr CardDefId kRiftHerald = 741;        // "[Deathknell] Play a unit from your hand to your base ..."
-constexpr CardDefId kSkulker = 175;           // Shipyard Skulker, a plain 3-cost unit
 constexpr CardDefId kLongSword = 345;
 constexpr CardDefId kSeaMonkey = 420;         // "You may pay [1] as an additional cost to play me. ..."
 constexpr CardDefId kAlphaStrike = 751;
@@ -575,7 +574,7 @@ TEST_F(Batch1ChainFlow, D36_Pin_ADipAndReturnInsideOneResolutionIsNotBecomingMig
 // Diana's "may" asked. CR 335.1: Focus only with no pending Chain Items.
 TEST_F(Batch1ChainFlow, D7_AShowdownStartAbilityIsAskedBeforeTheFirstFocusDecision) {
     auto diana = addUnit(P1, kDianaLunari, 0, 0);
-    for (int i = 0; i < 3; ++i) addToDeck(P1, kSkulker);
+    for (int i = 0; i < 3; ++i) addToDeck(P1, kShipyardSkulker);
     state.player(P1).rune_pool.energy = 1;
     std::vector<std::string> seq;
     Spy p1(EnginePathAgent::script({1, EnginePathAgent::kRest}));
@@ -599,7 +598,7 @@ TEST_F(Batch1ChainFlow, D7_AShowdownStartAbilityIsAskedBeforeTheFirstFocusDecisi
 TEST_F(Batch1ChainFlow, D29_AShowdownBeginsHereTriggersWhenACombatOpens) {
     hold(P2, 0);
     auto diana = addUnit(P1, kDianaLunari, 0, 0);
-    for (int i = 0; i < 3; ++i) addToDeck(P1, kSkulker);
+    for (int i = 0; i < 3; ++i) addToDeck(P1, kShipyardSkulker);
     state.player(P1).rune_pool.energy = 1;
     bool asked = false;
     Spy p1(EnginePathAgent::script({1, EnginePathAgent::kRest}));
@@ -761,10 +760,10 @@ TEST_F(Batch1ChainFlow, D1_TheOptionalAdditionalCostIsChosenBeforeTheCardIsPaidF
 // first and the Deathknell then played a unit that had just been drawn.
 TEST_F(Batch1ChainFlow, D39_ADeathknellFromASpellsAdditionalCostResolvesBeforeTheSpell) {
     auto herald = addUnit(P1, kRiftHerald, 0);
-    auto in_hand = addToHand(P1, kSkulker);
+    auto in_hand = addToHand(P1, kShipyardSkulker);
     auto spell = addToHand(P1, kSacrifice);
-    auto top1 = addToDeck(P1, kSkulker);
-    auto top2 = addToDeck(P1, kSkulker);
+    auto top1 = addToDeck(P1, kShipyardSkulker);
+    auto top2 = addToDeck(P1, kShipyardSkulker);
     const auto& def = card_db.get(kSacrifice);
     state.player(P1).rune_pool.energy = def.energy_cost;
     state.player(P1).rune_pool.universal_power = def.power_cost + 3;
@@ -922,7 +921,7 @@ TEST_F(Batch1Temporary, D53_OnlyInItsControllersBeginningPhase) {
 TEST_F(Batch1Temporary, D53_ReturnedToHandInResponse_ItIsNotKilled_EvenIfPlayedAgain) {
     for (bool replay : {false, true}) {
         SCOPED_TRACE(replay ? "played again in response" : "left in hand");
-        auto unit = addUnit(P1, kSkulker, 0);
+        auto unit = addUnit(P1, kShipyardSkulker, 0);
         o(unit).keywords.set(Keyword::Temporary);
         o(unit).granted_keywords.set(Keyword::Temporary);
         GameEngine* live = nullptr;
@@ -1063,13 +1062,13 @@ TEST_F(Batch1ChainFlow, F1_ViktorDoesNotTriggerOnAToken_AndTriggersOncePerCard) 
     }, nullptr, nullptr, /*turn_player=*/P2);
     EXPECT_EQ(recruits(), 0);
     // A card played on the opponent's turn: one Recruit, and the chain ends.
-    auto card = addToHand(P1, kSkulker);
+    auto card = addToHand(P1, kShipyardSkulker);
     resolveThroughEngine([&](EffectExecutor& ex, GameState&) {
         ex.playIgnoringCost(P1, card);
     }, nullptr, nullptr, /*turn_player=*/P2);
     EXPECT_EQ(recruits(), 1);
     // On its controller's own turn: nothing.
-    auto another = addToHand(P1, kSkulker);
+    auto another = addToHand(P1, kShipyardSkulker);
     state.turn.turn_player = P1;
     resolveThroughEngine([&](EffectExecutor& ex, GameState&) {
         ex.playIgnoringCost(P1, another);

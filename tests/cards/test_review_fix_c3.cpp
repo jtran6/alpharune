@@ -25,7 +25,6 @@ constexpr CardDefId kPoutyPoro = 13;        // 2 Energy, 2 [M], Poro
 constexpr CardDefId kMegaMech = 88;         // 7 Energy, 8 [M], Mech, no text
 constexpr CardDefId kMountainDrake = 142;   // 9 Energy, no text
 constexpr CardDefId kMysticPoro = 171;      // 2 Energy, [Deflect]
-constexpr CardDefId kSkulker = 175;         // 3 Energy, 3 [M], no text
 constexpr CardDefId kDragonsoulSage = 655;  // 2 Energy, no Bird/Cat/Dog/Poro tag
 constexpr CardDefId kBaronNashor = 709;     // "can't be chosen by enemy spells and abilities"
 
@@ -367,7 +366,7 @@ TEST_F(C3Test, DangerZone_GivesEveryMechAndOnlyMechsPlusOne) {
     auto spell = addToHand(P1, kDangerZone);
     auto mech1 = addUnit(P1, kMegaMech);
     auto mech2 = addUnit(P1, kMegaMech, 0, 0);
-    auto other = addUnit(P1, kSkulker);
+    auto other = addUnit(P1, kShipyardSkulker);
     auto theirs = addUnit(P2, kMegaMech);
     StepAgent agent;
     playThroughEngine(spell, &agent);
@@ -453,7 +452,7 @@ TEST_F(C3Test, SquareUp_TheRepeatOfferCanBeDeclined) {
     // "[Repeat] — Discard 1 ... Give a unit [Assault 4] this turn." The
     // discard is the Repeat's cost; the base effect used to demand it.
     auto spell = addToHand(P1, kSquareUp);
-    auto keep = addToHand(P1, kSkulker);
+    auto keep = addToHand(P1, kShipyardSkulker);
     auto unit = addUnit(P1, kInvalidId, 2, 0);
     StepAgent agent{V(0)};   // decline the Repeat
     playAt(spell, {unit}, &agent);
@@ -466,7 +465,7 @@ TEST_F(C3Test, SquareUp_TheRepeatOfferCanBeDeclined) {
 
 TEST_F(C3Test, SquareUp_RepeatIsPaidWithADiscard) {
     auto spell = addToHand(P1, kSquareUp);
-    auto fodder = addToHand(P1, kSkulker);
+    auto fodder = addToHand(P1, kShipyardSkulker);
     auto unit = addUnit(P1, kInvalidId, 2, 0);
     StepAgent agent{V(1)};   // pay the Repeat
     playAt(spell, {unit}, &agent);
@@ -521,8 +520,8 @@ TEST_F(C3Test, RallyTheTroops_BuffsEveryFriendlyUnitPlayedThisTurn) {
     playThroughEngine(spell);
     EXPECT_EQ(handSize(P1), 1) << "Draw 1";
 
-    auto first = addToHand(P1, kSkulker);
-    auto second = addToHand(P1, kSkulker);
+    auto first = addToHand(P1, kShipyardSkulker);
+    auto second = addToHand(P1, kShipyardSkulker);
     playThroughEngine(first);
     playThroughEngine(second);
     EXPECT_EQ(state.getObject(first).buff_count, 1);
@@ -538,10 +537,10 @@ TEST_F(C3Test, RallyTheTroops_DoesNotBuffAnOpponentsUnit) {
     // A card for Rally's "Draw 1": drawing from an empty deck burns P1 out,
     // P2 reaches the Victory Score and the game is over — nothing is played
     // after that (the chain's loop stops when the game ends).
-    addToDeck(P1, kSkulker);
+    addToDeck(P1, kShipyardSkulker);
     playThroughEngine(spell);
     ASSERT_FALSE(state.game_over);
-    auto theirs = addToHand(P2, kSkulker);
+    auto theirs = addToHand(P2, kShipyardSkulker);
     playThroughEngine(theirs);
     // 9.B7: nothing showed the opponent's unit was played at all (a play that
     // never happened leaves buff_count at 0 too), nor that the rider was live.
@@ -549,7 +548,7 @@ TEST_F(C3Test, RallyTheTroops_DoesNotBuffAnOpponentsUnit) {
     ASSERT_TRUE(onBoard(theirs)) << "the opponent's unit reached the board";
     EXPECT_EQ(state.getObject(theirs).controller, P2);
     EXPECT_EQ(state.getObject(theirs).buff_count, 0);
-    auto mine = addToHand(P1, kSkulker);
+    auto mine = addToHand(P1, kShipyardSkulker);
     playThroughEngine(mine);
     EXPECT_EQ(state.getObject(mine).buff_count, 1) << "the rider is live: a friendly unit is buffed";
     EXPECT_EQ(state.getObject(theirs).buff_count, 0);
@@ -742,7 +741,7 @@ TEST_F(C3Test, KeepersVerdict_TheOwnerChoosesTopOrBottom) {
 
 TEST_F(C3Test, ThrillOfTheHunt_TheUnitComesBackWithoutItsStatuses) {
     auto spell = addToHand(P1, kThrillOfTheHunt);
-    auto unit = addUnit(P1, kSkulker, 0, 0);
+    auto unit = addUnit(P1, kShipyardSkulker, 0, 0);
     auto& u = state.getObject(unit);
     u.is_stunned = true;
     u.buff_count = 1;
@@ -762,7 +761,7 @@ TEST_F(C3Test, ThrillOfTheHunt_TheUnitComesBackWithoutItsStatuses) {
 TEST_F(C3Test, VoidRush_ThePlayerChoosesWhichCardAndMayDecline) {
     // It always took the top card, banished it before checking it could be
     // paid for, and never asked.
-    auto cheap = addToDeck(P1, kSkulker);          // second from the top
+    auto cheap = addToDeck(P1, kShipyardSkulker);          // second from the top
     auto dear = addToDeck(P1, kMountainDrake);     // top: 9 Energy
     auto spell = addToHand(P1, kVoidRush);
     state.player(P1).rune_pool.energy += 1;        // Skulker at 3 - 2
@@ -777,8 +776,8 @@ TEST_F(C3Test, VoidRush_ThePlayerChoosesWhichCardAndMayDecline) {
 }
 
 TEST_F(C3Test, VoidRush_DecliningDrawsBoth) {
-    auto a = addToDeck(P1, kSkulker);
-    auto b = addToDeck(P1, kSkulker);
+    auto a = addToDeck(P1, kShipyardSkulker);
+    auto b = addToDeck(P1, kShipyardSkulker);
     auto spell = addToHand(P1, kVoidRush);
     state.player(P1).rune_pool.energy += 1;
     StepAgent agent{V(0)};
@@ -868,7 +867,7 @@ TEST_F(C3Test, VoidAssault_EachUnitGetsItsOwnDestination) {
 
 TEST_F(C3Test, Smite_BanishesTheUnitIfItDiesLaterThisTurn) {
     auto spell = addToHand(P1, kSmite);
-    auto unit = addUnit(P2, kSkulker, 5, 0);
+    auto unit = addUnit(P2, kShipyardSkulker, 5, 0);
     playAt(spell, {unit});
     ASSERT_TRUE(onBoard(unit)) << "3 damage does not kill a 5 [M] unit";
     int deaths = 0;
@@ -1044,7 +1043,7 @@ TEST_F(C3Test, FlurryOfFeathers_PlaysFourBirdsOnceWhateverTheLocationPrompts) {
 
 TEST_F(C3Test, DoubleTrouble_RevealingAUnitIsOptionalChosenAndARealDraw) {
     auto bottom = addToDeck(P1, kInvalidId);
-    auto u1 = addToDeck(P1, kSkulker);
+    auto u1 = addToDeck(P1, kShipyardSkulker);
     auto u2 = addToDeck(P1, kPoutyPoro);
     auto top = addToDeck(P1, kDragUnder);
     int draws = 0;
@@ -1072,7 +1071,7 @@ TEST_F(C3Test, DoubleTrouble_RevealingAUnitIsOptionalChosenAndARealDraw) {
 
 TEST_F(C3Test, DisposalOrder_TheCasterChoosesWhichCards) {
     auto spell = addToHand(P1, kDisposalOrder);
-    auto old_card = addToTrash(P2, kSkulker);
+    auto old_card = addToTrash(P2, kShipyardSkulker);
     auto recent1 = addToTrash(P2, kPoutyPoro);
     auto recent2 = addToTrash(P2, kMegaMech);
     StepAgent agent{V(0), O(old_card), V(0)};   // mode: recycle; the oldest card; Done
@@ -1148,7 +1147,7 @@ TEST_F(C3Test, ShadowsCall_OnlyUnitsWithoutTemporaryAndTheGrantLasts) {
 
 TEST_F(C3Test, HereToHelp_MayBeDeclinedAndNeverPlaysToBase) {
     auto spell = addToHand(P1, kHereToHelp);
-    auto unit = addToHand(P1, kSkulker);   // 3 Energy: free after the reduction
+    auto unit = addToHand(P1, kShipyardSkulker);   // 3 Energy: free after the reduction
     {
         StepAgent agent;
         playThroughEngine(spell, &agent);
@@ -1263,7 +1262,7 @@ TEST_F(C3Test, DefiantDance_TheSecondUnitIsStillAffectedWhenTheFirstIsGone) {
 
 TEST_F(C3Test, ArcaneShift_ReplaysTheUnitOnceAndBanishesItself) {
     auto spell = addToHand(P1, kArcaneShift);
-    auto unit = addUnit(P1, kSkulker);
+    auto unit = addUnit(P1, kShipyardSkulker);
     auto enemy = addUnit(P2, kInvalidId, 9, 0);
     int unit_plays = 0;
     auto conn = events.on_entered_board.connect(
@@ -1328,7 +1327,7 @@ TEST_F(C3Test, Abandon_RecyclingThePredictedCardIsAnnounced) {
     auto spell = addToHand(P1, kAbandon);
     enemySpellOnChain(P2);
     addToDeck(P1, kInvalidId);
-    auto top = addToDeck(P1, kSkulker);
+    auto top = addToDeck(P1, kShipyardSkulker);
     int recycled = 0;
     auto conn = events.on_object_state_changed.connect([&](const ObjectStateChangedEvent& e) {
         if (e.what_changed == "recycled_main") ++recycled;
@@ -1342,7 +1341,7 @@ TEST_F(C3Test, Abandon_RecyclingThePredictedCardIsAnnounced) {
 
 TEST_F(C3Test, BoneSkewer_ChoosingAUnitIsOptional) {
     auto spell = addToHand(P1, kBoneSkewer);
-    auto their_unit = addToHand(P2, kSkulker);
+    auto their_unit = addToHand(P2, kShipyardSkulker);
     StepAgent agent{V(0), V(0)};   // battlefield #0; do not choose a unit
     playThroughEngine(spell, &agent);
     EXPECT_TRUE(inHand(P2, their_unit));
@@ -1400,7 +1399,7 @@ TEST_F(C3Test, Conscription_WithOnlyABigEnemyThePaymentIsNotAsked) {
 
 TEST_F(C3Test, HeedlessResurrection_TheKillIsPaidAsItIsPlayedAndTheUnitCanComeBack) {
     auto spell = addToHand(P1, kHeedlessResurrection);
-    auto unit = addUnit(P1, kSkulker);
+    auto unit = addUnit(P1, kShipyardSkulker);
     GameEngine* engine = nullptr;
     bool dead_before_anyone_could_respond = false;
     StepAgent p2;

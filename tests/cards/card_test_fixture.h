@@ -95,6 +95,14 @@
 
 namespace riftbound::test {
 
+/// Shipyard Skulker: a real, vanilla unit (cost [3], 3 [M], no rules text).
+/// The shared stand-in for "a unit with a real card definition and nothing
+/// else going on" -- a play needs a card to play (GameEngine::canAffordWith
+/// refuses an object with no card def), so tests that must replay or pay for a
+/// unit use this instead of a def-less synthetic one. Declared once here; do
+/// not redeclare it per test file.
+inline constexpr CardDefId kShipyardSkulker = 175;
+
 // NOTE: registry.json + ban-list.csv were retired — all card data (including ban
 // status) is owned by the C++ classes and the CardDB is built from them
 // (buildFromClasses). This helper survives only to derive the decks/ dir.
