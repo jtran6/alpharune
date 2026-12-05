@@ -962,6 +962,17 @@ foreach(_case RANGE 0 ${RIFTBOUND_STRONG_ID_FAIL_CASES})
     endif()
 endforeach()
 
+# Every "CR NNN" / "TR NNN" citation in src/ and tests/ names a rule that
+# exists in rules/core-rules.md / rules/tournament-rules.md
+# (scripts/check_cr_citations.py; known-stale cites carry a TODO(cr-cite)
+# comment and are reported, not failed). Also a step in the core CI workflow.
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME cr_citations
+        COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/scripts/check_cr_citations.py
+                --root ${PROJECT_SOURCE_DIR})
+endif()
+
 # One card table per process (plan item 9.E3): a game with a search agent in
 # the `riftbound` binary must build the registry + database once. main.cpp
 # used to build its own next to openspiel::sharedCards(). `--debug` prints the
