@@ -45,8 +45,11 @@ jobs:
       - name: CR citations exist in the rules doc
         # scripts/check_cr_citations.py: every CR/TR cite in src/ and tests/
         # must name a rule in rules/core-rules.md (tournament-rules.md for TR).
-        # Cites marked TODO(cr-cite) are listed in the summary, not failed.
-        run: python3 scripts/check_cr_citations.py --root .
+        # Cites marked TODO(cr-cite) are counted (todo=N) in the summary, not
+        # failed; `--strict-todo` lists them as failures.
+        run: |
+          python3 scripts/test_check_cr_citations.py
+          python3 scripts/check_cr_citations.py --root .
 
       - name: Install build dependencies
         run: |

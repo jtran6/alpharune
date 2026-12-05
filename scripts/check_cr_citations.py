@@ -18,9 +18,11 @@ Known-unresolved cites (TODO waiver):
       // TODO(cr-cite): CR 337.1.c is pre-2026-10 numbering; candidates: CR 337.2, ...
       // Permanent resolution callback (CR 337.1.c)
   An unmatched cite is reported as "todo" (not a failure) only if the same
-  number is cited on a TODO(cr-cite) line in the same file at most
-  TODO_WINDOW lines above it (or on that line itself). Other unknown numbers
-  near the TODO still fail. --strict-todo turns the waiver off.
+  number (same kind, CR or TR) is the FIRST cite on a TODO(cr-cite) line in the
+  same file at most TODO_WINDOW lines above it (or on that line itself). Only
+  that stale number is waived: the candidates listed after it are ordinary
+  cites and must name real rules, and other unknown numbers near the TODO
+  still fail. --strict-todo turns the waiver off.
 
 Rule-number grammar learned from rules/core-rules.md (levels alternate):
   NNN  .D+  .[a-z]  .D+  .[a-z]        e.g. 103 / 103.3 / 103.3.a / 103.3.a.3 / 135.2.b.5.a / 170.10
@@ -40,15 +42,23 @@ FULL = re.compile(NUM)
 REL = re.compile(r'(?:\.[0-9]+|\.?[a-z](?![A-Za-z]))+(?![A-Za-z0-9])')   # relative suffix like .4.a or b
 TODO_MARK = 'TODO(cr-cite)'
 TODO_WINDOW = 4
+CSV_FIELDS = ['file', 'line', 'kind', 'raw', 'canon', 'status', 'fmt_ok', 'text']
+EXIT_USAGE = 2   # usage / IO / parse error (distinct from 1 = findings)
 TR_BEFORE = re.compile(r'(?:TR|Tournament Rules?|Tournament Rule)\s*$')
 
 def parse_rules(path, minimum=500):
     defined = set()
-    with open(path, encoding='utf-8') as f:
-        for l in f:
-            m = DEF_RE.match(l)
-            if m: defined.add(m.group(1))
-    if len(defined) < minimum: raise SystemExit(f'parse error: only {len(defined)} rules parsed from {path}')
+    try:
+        with open(path, encoding='utf-8') as f:
+            for l in f:
+                m = DEF_RE.match(l)
+                if m: defined.add(m.group(1))
+    except OSError as e:
+        print(f'error: cannot read rules file {path}: {e}', file=sys.stderr)
+        sys.exit(EXIT_USAGE)
+    if len(defined) < minimum:
+        print(f'parse error: only {len(defined)} rules parsed from {path} (expected at least {minimum})', file=sys.stderr)
+        sys.exit(EXIT_USAGE)
     prefixes = set()
     for d in defined:
         parts = d.split('.')
@@ -135,6 +145,10 @@ def main():
     ap.add_argument('--strict-todo', action='store_true', help='fail on TODO(cr-cite)-waived cites too')
     a = ap.parse_args()
     root = a.root
+    missing = [p for p in a.paths if not os.path.isdir(os.path.join(root, p))]
+    if missing:
+        print('error: --paths not a directory under ' + root + ': ' + ', '.join(missing), file=sys.stderr)
+        return EXIT_USAGE
     defined, prefixes = parse_rules(os.path.join(root, a.rules))
     tr_def, tr_pre = parse_rules(os.path.join(root, a.tr_rules), 300)
     allow = load_allow(os.path.join(root, a.allowlist))
@@ -148,15 +162,18 @@ def main():
                 try: lines = open(full, encoding='utf-8', errors='replace').read().split('\n')
                 except OSError: continue
                 cites = list(extract(lines))
-                # cites named on TODO(cr-cite) lines: line number -> set of canonical numbers
+                # The stale number of each TODO(cr-cite) line (its first cite
+                # after the marker): line number -> (kind, canonical number).
+                # Candidates after it are not waived; they are validated.
                 todo_at = {}
                 for ln, kind, raw, c, fmt_ok, isrange, col in cites:
-                    if TODO_MARK in lines[ln - 1]: todo_at.setdefault(ln, set()).add(c)
+                    mark = lines[ln - 1].find(TODO_MARK)
+                    if mark >= 0 and col >= mark and ln not in todo_at: todo_at[ln] = (kind, c)
                 for ln, kind, raw, c, fmt_ok, isrange, col in cites:
                     ok = (c in tr_def or c in tr_pre) if kind == 'TR' else (c in defined or c in prefixes)
                     status = 'ok' if ok else ('allow' if (kind + ' ' + c) in allow or c in allow else 'UNMATCHED')
                     if status == 'UNMATCHED' and not a.strict_todo and any(
-                            c in todo_at.get(t, ()) for t in range(ln - TODO_WINDOW, ln + 1)):
+                            todo_at.get(t) == (kind, c) for t in range(ln - TODO_WINDOW, ln + 1)):
                         status = 'todo'
                     stats['total'] += 1; stats[status] += 1
                     rows.append(dict(file=rel, line=ln, kind=kind, raw=raw, canon=c, status=status, fmt_ok=fmt_ok,
@@ -165,7 +182,7 @@ def main():
     bad = [r for r in rows if r['status'] == 'UNMATCHED']
     if a.csv:
         with open(a.csv, 'w', newline='', encoding='utf-8') as fh:
-            w = csv.DictWriter(fh, fieldnames=list(rows[0].keys())); w.writeheader(); w.writerows(rows)
+            w = csv.DictWriter(fh, fieldnames=CSV_FIELDS); w.writeheader(); w.writerows(rows)
     if a.json:
         print(json.dumps(dict(stats=stats, unmatched=bad, format=fmt_bad), indent=1))
     else:

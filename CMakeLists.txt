@@ -971,6 +971,8 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME cr_citations
         COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/scripts/check_cr_citations.py
                 --root ${PROJECT_SOURCE_DIR})
+    add_test(NAME cr_citations_selftest
+        COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/scripts/test_check_cr_citations.py)
 endif()
 
 # One card table per process (plan item 9.E3): a game with a search agent in

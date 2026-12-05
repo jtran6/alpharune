@@ -74,12 +74,61 @@ protected:
 
     // Plays `def` from hand to base, answering "pay" to an Accelerate prompt.
     // Returns the unit; `prompts` is how many yes/no prompts were asked.
-    GameObjectId play(CardDefId def, size_t* prompts) {
+    // A rune recycled for the Power is picked by a prompt of its own, so the
+    // tests that fund Accelerate from runes pass {1, kRest}.
+    GameObjectId play(CardDefId def, size_t* prompts,
+                      std::vector<int> answers = {1}) {
         auto unit = addToHand(P1, def);
-        EnginePathAgent pay(EnginePathAgent::script({1}));
+        EnginePathAgent pay(EnginePathAgent::script(std::move(answers)));
         playThroughEngine(unit, &pay, LocationId{BaseLocation{P1}}, nullptr, false);
         *prompts = pay.prompts.size();
         return unit;
+    }
+
+    // The pool for a play that pays no cost of its own: [1] for Accelerate and
+    // exactly one Power of `domain`.
+    void fundAccelerateOnly(Domain domain) {
+        auto& pool = state.player(P1).rune_pool;
+        pool.energy = 1;
+        pool.universal_power = 0;
+        for (auto& p : pool.power) p = 0;
+        pool.power[static_cast<int>(domain)] = 1;
+    }
+
+    // `def` from hand to base, ignoring its cost (an effect's "play it,
+    // ignoring its cost": CR 356.1.b.3 still adds the Accelerate cost). That
+    // path pays Accelerate on its own (GameEngine::offerAccelerateOnItsOwn),
+    // not with the card's cost. `prompts` is how many yes/no prompts were asked.
+    GameObjectId playIgnoringCost(CardDefId def, size_t* prompts) {
+        auto unit = addToHand(P1, def);
+        EnginePathAgent pay(EnginePathAgent::script({1}));
+        resolveThroughEngine([&](EffectExecutor& ex, GameState&) {
+            ex.playIgnoringCost(P1, unit, LocationId{BaseLocation{P1}});
+        }, &pay);
+        *prompts = pay.prompts.size();
+        return unit;
+    }
+
+    bool onBoard(GameObjectId id) { return state.getObject(id).location.has_value(); }
+
+    // Runes of `domain` still in P1's base (ready or not).
+    int runesInBase(Domain d) {
+        int n = 0;
+        for (auto& [id, obj] : state.objects) {
+            if (!obj.isRune() || obj.controller != P1 || !obj.location.has_value()) continue;
+            if (!std::holds_alternative<BaseLocation>(*obj.location)) continue;
+            for (auto rd : obj.domains) if (rd == d) { ++n; break; }
+        }
+        return n;
+    }
+
+    // Energy for the printed cost plus Accelerate's [1] and NO Power in the
+    // pool: the Power has to come from recycling a rune in base.
+    void fundEnergyOnly(CardDefId def) {
+        auto& pool = state.player(P1).rune_pool;
+        pool.energy = card_db.get(def).energy_cost + 1;
+        pool.universal_power = 0;
+        for (auto& p : pool.power) p = 0;
     }
 
     GameObjectId hideout_ = kInvalidId;
@@ -133,6 +182,122 @@ TEST_F(AccelerateDomains, SingleDomainUnit_OnlyItsDomainPays) {
     EXPECT_TRUE(state.getObject(unpaid).is_exhausted);
     EXPECT_EQ(state.player(P1).rune_pool.energy, 1);
     EXPECT_EQ(power(Domain::Calm), 1);
+}
+
+// ── A play that pays Accelerate "on its own" ────────────────────────────────
+// Ignoring its cost, a unit still pays Accelerate's [1] and one Power of its
+// own Domain(s) (805.1.b.1); the same mask applies as with a paid cost.
+
+TEST_F(AccelerateDomains, IgnoringCost_MultiDomainUnit_PowerOfOneOfItsDomainsPays) {
+    for (Domain d : {Domain::Calm, Domain::Chaos}) {
+        SCOPED_TRACE(static_cast<int>(d));
+        grantNextUnitAccelerate();
+        fundAccelerateOnly(d);
+        size_t prompts = 0;
+        auto unit = playIgnoringCost(kShadow, &prompts);
+        ASSERT_TRUE(onBoard(unit));
+        EXPECT_EQ(prompts, 1u) << "the Accelerate yes/no is offered";
+        EXPECT_FALSE(state.getObject(unit).is_exhausted) << "paid: it enters ready";
+        EXPECT_EQ(state.player(P1).rune_pool.energy, 0);
+        EXPECT_EQ(power(d), 0) << "the Power of its Domain was spent";
+    }
+}
+
+TEST_F(AccelerateDomains, IgnoringCost_MultiDomainUnit_PowerOfAnotherDomainDoesNotPay) {
+    for (Domain d : {Domain::Fury, Domain::Order}) {
+        SCOPED_TRACE(static_cast<int>(d));
+        grantNextUnitAccelerate();
+        fundAccelerateOnly(d);
+        size_t prompts = 0;
+        auto unit = playIgnoringCost(kShadow, &prompts);
+        ASSERT_TRUE(onBoard(unit));
+        EXPECT_EQ(prompts, 0u) << "not payable, so not offered";
+        EXPECT_TRUE(state.getObject(unit).is_exhausted) << "CR 143.4: enters exhausted";
+        EXPECT_EQ(state.player(P1).rune_pool.energy, 1) << "nothing was paid";
+        EXPECT_EQ(power(d), 1) << "the off-Domain Power is untouched";
+    }
+}
+
+TEST_F(AccelerateDomains, IgnoringCost_SingleDomainUnit_OnlyItsDomainPays) {
+    fundAccelerateOnly(Domain::Chaos);
+    size_t prompts = 0;
+    auto paid = playIgnoringCost(kInnovator, &prompts);
+    ASSERT_TRUE(onBoard(paid));
+    EXPECT_EQ(prompts, 1u);
+    EXPECT_FALSE(state.getObject(paid).is_exhausted);
+    EXPECT_EQ(state.player(P1).rune_pool.energy, 0);
+    EXPECT_EQ(power(Domain::Chaos), 0);
+
+    for (Domain d : {Domain::Calm, Domain::Fury}) {
+        SCOPED_TRACE(static_cast<int>(d));
+        fundAccelerateOnly(d);
+        auto unpaid = playIgnoringCost(kInnovator, &prompts);
+        ASSERT_TRUE(onBoard(unpaid));
+        EXPECT_EQ(prompts, 0u);
+        EXPECT_TRUE(state.getObject(unpaid).is_exhausted);
+        EXPECT_EQ(state.player(P1).rune_pool.energy, 1);
+        EXPECT_EQ(power(d), 1);
+    }
+}
+
+// ── Runes in base fund the Power only if they match the unit ────────────────
+// The Power of Accelerate may be recycled from a rune in base (CR 164.2.b),
+// but only a rune of one of the unit's Domains: an off-Domain rune can't pay
+// it, so Accelerate isn't offered and the rune stays where it is.
+
+TEST_F(AccelerateDomains, SingleDomainUnit_OffDomainRuneDoesNotFundIt) {
+    fundEnergyOnly(kInnovator);
+    addRune(P1, Domain::Fury);
+    size_t prompts = 0;
+    auto unit = play(kInnovator, &prompts);
+    ASSERT_TRUE(onBoard(unit));
+    EXPECT_EQ(prompts, 0u) << "an off-Domain rune can't pay it, so not offered";
+    EXPECT_TRUE(state.getObject(unit).is_exhausted);
+    EXPECT_EQ(state.player(P1).rune_pool.energy, 1) << "only the printed [3] was paid";
+    EXPECT_EQ(runesInBase(Domain::Fury), 1) << "the off-Domain rune was not recycled";
+}
+
+TEST_F(AccelerateDomains, SingleDomainUnit_RuneOfItsDomainFundsIt) {
+    fundEnergyOnly(kInnovator);
+    addRune(P1, Domain::Chaos);
+    size_t prompts = 0;
+    auto unit = play(kInnovator, &prompts, {1, EnginePathAgent::kRest});
+    ASSERT_TRUE(onBoard(unit));
+    EXPECT_GE(prompts, 1u) << "the Accelerate yes/no is offered";
+    EXPECT_FALSE(state.getObject(unit).is_exhausted);
+    EXPECT_EQ(state.player(P1).rune_pool.energy, 0);
+    EXPECT_EQ(runesInBase(Domain::Chaos), 0) << "the rune was recycled for the Power";
+}
+
+TEST_F(AccelerateDomains, MultiDomainUnit_OffDomainRuneDoesNotFundIt) {
+    for (Domain d : {Domain::Fury, Domain::Order}) {
+        SCOPED_TRACE(static_cast<int>(d));
+        grantNextUnitAccelerate();
+        fundEnergyOnly(kShadow);
+        addRune(P1, d);
+        size_t prompts = 0;
+        auto unit = play(kShadow, &prompts);
+        ASSERT_TRUE(onBoard(unit));
+        EXPECT_EQ(prompts, 0u) << "not payable, so not offered";
+        EXPECT_TRUE(state.getObject(unit).is_exhausted);
+        EXPECT_EQ(state.player(P1).rune_pool.energy, 1);
+        EXPECT_EQ(runesInBase(d), 1) << "the off-Domain rune was not recycled";
+    }
+}
+
+TEST_F(AccelerateDomains, MultiDomainUnit_RuneOfOneOfItsDomainsFundsIt) {
+    for (Domain d : {Domain::Calm, Domain::Chaos}) {
+        SCOPED_TRACE(static_cast<int>(d));
+        grantNextUnitAccelerate();
+        fundEnergyOnly(kShadow);
+        addRune(P1, d);
+        size_t prompts = 0;
+        auto unit = play(kShadow, &prompts, {1, EnginePathAgent::kRest});
+        ASSERT_TRUE(onBoard(unit));
+        EXPECT_GE(prompts, 1u) << "the Accelerate yes/no is offered";
+        EXPECT_FALSE(state.getObject(unit).is_exhausted);
+        EXPECT_EQ(runesInBase(d), 0) << "the rune was recycled for the Power";
+    }
 }
 
 }  // namespace test_accelerate_domains
