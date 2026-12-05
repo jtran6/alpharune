@@ -288,7 +288,7 @@ TEST_F(ReviewFixC1Test, ZeroDrive_BearerDiesAndItsOwnDeathTriggersFire) {
 }
 
 TEST_F(ReviewFixC1Test, ZeroDrive_ATokenBearerIsNotRecordedOrReplayed) {
-    // batch-01 (b): a token that died ceased to exist (CR 183.1).
+    // batch-01 (b): a token that died ceased to exist (CR 186.1).
     auto drive = addGear(P1, kZeroDrive);
     GameObjectId token = kInvalidId;
     withEngine([&](GameEngine& e) {

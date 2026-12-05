@@ -16,7 +16,7 @@ class CaitlynPatrolling : public UnitCard {
 public:
     const CardDef& def() const override { return def_; }
 
-    // "I must be assigned combat damage last." = Backline (CR 460.2.c).
+    // "I must be assigned combat damage last." = Backline (CR 467.2.c).
     void applyPassiveAura(GameState& state, PlayerId controller) const override {
         for (auto& [id, obj] : state.objects.onBoard()) {
             if (obj.card_def_id != cardDefId()) continue;

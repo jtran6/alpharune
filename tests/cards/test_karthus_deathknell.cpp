@@ -227,7 +227,7 @@ TEST_F(KarthusDeathknellTest, KarthusDiesBetweenTwoDeaths_SecondFiresOnce) {
 }
 
 TEST_F(KarthusDeathknellTest, SimultaneousDeath_CR_323_4_3a_AuraSnapshotAtQueueTime) {
-    // CR 323.4.3a (Cleanup Step 2d):
+    // CR 323.4 (Cleanup Step 2d):
     //   "All Units that have non-zero Damage marked on them equalling or
     //    exceeding their Might that have Deathknell abilities will trigger
     //    their Deathknell ability now, MAKING NOTE OF THEIR CURRENT
@@ -281,7 +281,7 @@ TEST_F(KarthusDeathknellTest, SimultaneousDeath_CR_323_4_3a_AuraSnapshotAtQueueT
     int rex_added = chain_after_rex - chain_after_karthus;
 
     EXPECT_EQ(rex_added, 2)
-        << "CR 323.4.3a: simultaneous deaths queue triggers with current "
+        << "CR 323.4: simultaneous deaths queue triggers with current "
            "attributes snapshotted. Karthus's aura is active at A's "
            "queue time, so A's Deathknell fires 2x regardless of order.";
 }

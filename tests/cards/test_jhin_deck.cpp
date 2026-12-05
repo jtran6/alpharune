@@ -680,7 +680,7 @@ TEST_F(JhinDeckTest, FrigidTouch_DebuffPersistsAcrossDecisionsThisTurn) {
 }
 
 TEST_F(JhinDeckTest, FrigidTouch_MightDoesNotKillAlone_NeedsDamage) {
-    // CR 460.2.c.2 reminder: lethal damage is NON-ZERO damage equaling or
+    // CR 467.2.c.2 reminder: lethal damage is NON-ZERO damage equaling or
     // exceeding might. CR 143.2.b: might <0 is treated as 0. So a unit
     // reduced to 0 might with NO damage marked is still alive. Frigid
     // Touch alone is NOT removal — needs at least 1 damage to combine.
@@ -795,7 +795,7 @@ TEST_F(JhinDeckTest, LotusTrap_HiddenCostIsRecordedOnCardDef) {
 }
 
 TEST_F(JhinDeckTest, LotusTrap_FacedownDiscardedOnBFControlLoss) {
-    // CR 323.7.5: facedown cards in a BF are removed if the controller
+    // CR 323.6.a: facedown cards in a BF are removed if the controller
     // doesn't control the BF anymore. We hide a Lotus Trap at BF#0
     // controlled by P1, then flip control to P2, then run updateBfControl
     // logic (which removes mismatched facedown cards).
@@ -983,7 +983,7 @@ TEST_F(JhinDeckTest, Virtuoso_FiveBanishedByJhin_OnlyFourReturnToTrash) {
 
 TEST_F(JhinDeckTest, Virtuoso_PayoffFiresImmediatelyOnFourthBanish_NotDeferrable) {
     // CR-derived conclusion (verified 2026-05-17 against CR 359.3.f and
-    // "Then,"-continuation example at CR 426.1 "Buff a unit. Then, if it
+    // "Then,"-continuation example at CR 427.1 "Buff a unit. Then, if it
     // was buffed this way, draw a card"): the "Then, if there are four
     // spells banished with me, ..." clause is a continuation of the same
     // triggered ability and resolves atomically as ONE chain item.
@@ -1114,7 +1114,7 @@ TEST_F(JhinDeckTest,
 // ─── Jhin, Meticulous Killer — Vision (trigger on play) ────────────────────
 //
 // CR 817 — Vision is a "When you play me, look at the top card; you may
-// recycle it" trigger. This is distinct from Predict (CR 436), which is
+// recycle it" trigger. This is distinct from Predict (CR 437), which is
 // invoked DURING a spell/ability resolution. Reddit/community: "Vision is
 // a play trigger; Predict is mid-resolution".
 //
@@ -1238,7 +1238,7 @@ TEST_F(JhinDeckTest, RocketBarrage_KillsGoldGearToken) {
     auto src = addToHand(P1, 400);
     EffectExecutor exec(state, events, card_db);
     invokeOnResolve(src, 400, P1, {gold}, exec);
-    // Killed — Gold token routed to banishment (CR 183.1 tokens cease to
+    // Killed — Gold token routed to banishment (CR 186.1 tokens cease to
     // exist in non-board zones).
     EXPECT_NE(state.getObject(gold).zone, ZoneType::Base);
 }
@@ -1358,7 +1358,7 @@ TEST_F(JhinDeckTest, ThermoBeam_KillsBothPlayersGearIncludingTokens) {
     invokeOnResolve(src, 22, P1, {}, exec);
 
     // Every gear must have left its location (killed). Tokens may end up
-    // in Banishment per CR 183.1; non-tokens go to Trash.
+    // in Banishment per CR 186.1; non-tokens go to Trash.
     for (auto id : {p1_free, p1_attached, p1_gold, p2_free, p2_gold}) {
         if (state.objectExists(id)) {
             EXPECT_NE(state.getObject(id).zone, ZoneType::Base)

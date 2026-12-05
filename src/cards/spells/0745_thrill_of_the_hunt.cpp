@@ -38,7 +38,7 @@ public:
         // banishObject made it one as it left (CR 124.1,
         // EffectExecutor::leftBoard), so nothing is reset here.
         auto banish = [&]() { ctx.executor.banishObject(unit_id); };
-        // CR 183.1: a banished token ceases to exist — nothing to play back.
+        // CR 186.1: a banished token ceases to exist — nothing to play back.
         if (token) {
             banish();
             RIFT_TRACE(ctx.events, "THRILL: " + uname + " (a token) is banished and gone");

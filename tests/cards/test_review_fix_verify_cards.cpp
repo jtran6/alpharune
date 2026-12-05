@@ -2428,7 +2428,7 @@ TEST_F(VerifyCardsTest, PromisingFuture_AnAnswerThatIsNotOneOfTheTopFiveIsRefuse
 // ── 4. Keeper's Verdict 760: a token's owner has nothing to decide ──
 
 TEST_F(VerifyCardsTest, KeepersVerdict_ATokensOwnerIsNotAskedTopOrBottom) {
-    // CR 183.1: a token that leaves the board ceases to exist.
+    // CR 186.1: a token that leaves the board ceases to exist.
     auto spell = addToHand(P1, kKeepersVerdict);
     auto token = addUnit(P2, kInvalidId, 3, 0);
     o(token).is_token = true;
@@ -3455,7 +3455,7 @@ TEST_F(VerifyCardsTest, DuskRoseLab_AUnitBanishedInsteadOfDyingWasNotKilled_NoDr
     EXPECT_EQ(deckSize(P1), 1);
 }
 
-// The same for a token, which is in the same place banished or dead (CR 183.1).
+// The same for a token, which is in the same place banished or dead (CR 186.1).
 TEST_F(VerifyCardsTest, DuskRoseLab_ATokenBanishedInsteadOfDyingWasNotKilled_NoDraw) {
     auto lab = battlefieldCard(0, kDuskRoseLab);
     addToDeck(P1, kRecruit);

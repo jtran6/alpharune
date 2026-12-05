@@ -1,7 +1,7 @@
 /// @file test_combat_showdown_dispatch.cpp
 /// Regression tests for Phase 6q+ engine-audit CRITICAL #2 and #3:
 ///
-///   #2 (CR 459.2.d) — runCombat must drain the chain after emitting
+///   #2 (CR 466.2.d) — runCombat must drain the chain after emitting
 ///   CombatStartedEvent (which dispatches WhenIAttack/WhenIDefend
 ///   triggers via TriggerManager). Pre-fix, these triggers sat on the
 ///   chain and only resolved when a spell happened to be played during
@@ -81,7 +81,7 @@ protected:
 };
 
 // ───────────────────────────────────────────────────────────────────────────
-// FIX #2 — CR 459.2.d: WhenIAttack/Defend triggers drain BEFORE showdown
+// FIX #2 — CR 466.2.d: WhenIAttack/Defend triggers drain BEFORE showdown
 // ───────────────────────────────────────────────────────────────────────────
 //
 // Integration test (testHook_runCombat) would need installed agents to

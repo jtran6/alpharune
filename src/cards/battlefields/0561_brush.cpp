@@ -14,7 +14,7 @@ namespace {
 
 // "Bird, Cat, Dog, Poro, and Ivern units here have +1 [M]."
 // "When you score here, you may replace this with the battlefield it
-//  replaced." Reverse-replace (CR 438) — restore the banished original.
+//  replaced." Reverse-replace (CR 439) — restore the banished original.
 
 class Brush : public BattlefieldCard {
 public:

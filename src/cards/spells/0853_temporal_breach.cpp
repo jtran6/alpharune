@@ -38,7 +38,7 @@ public:
         for (auto g : gear) ctx.executor.unattachGear(g);
 
         ctx.executor.banishObject(picked);
-        // CR 183.1: a banished token ceases to exist — nothing to play back.
+        // CR 186.1: a banished token ceases to exist — nothing to play back.
         if (token) return;
 
         // It comes back as a new object, with no damage, buffs, statuses or

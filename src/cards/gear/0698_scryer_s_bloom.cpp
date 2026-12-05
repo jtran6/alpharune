@@ -27,7 +27,7 @@ public:
         return {.exhaust = true, .energy = 1, .kill_self = true};
     }
     // Predict 2, by hand so the draw can follow it: look at the top two cards,
-    // recycle any of them, put the rest back in any order (CR 436). One
+    // recycle any of them, put the rest back in any order (CR 437). One
     // recycle-or-keep prompt per card, then — if both are kept — which one
     // goes on top. resume_data = [count, card, card, recycle?, recycle?].
     void onActivate(CardContext& ctx, const std::vector<GameObjectId>&) override {
@@ -104,7 +104,7 @@ public:
         switch (ri.resume_point) {
         case kStart: {
             auto& ps = ctx.state.player(ctx.controller);
-            // Look at up to 2 cards (fewer if the deck is shallow — CR 436.4).
+            // Look at up to 2 cards (fewer if the deck is shallow — CR 437.4).
             const int actual = std::min(2, static_cast<int>(ps.main_deck.size()));
             ri.resume_data.assign(5, 0);
             ri.resume_data[0] = actual;

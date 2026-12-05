@@ -51,7 +51,7 @@ public:
 
         // "Its owner places it": the owner decides, not this spell's controller.
         // A token is never placed anywhere — it ceases to exist as it leaves
-        // the board (CR 183.1) — so its owner has nothing to decide.
+        // the board (CR 186.1) — so its owner has nothing to decide.
         bool to_top = true;
         if (ri.has_value() && !ctx.state.getObject(picked).isToken()) {
             if (ri->resume_point != kAwaitOwner) {

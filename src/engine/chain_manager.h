@@ -6,6 +6,9 @@
 /// This is the core mechanic enabling spells, reactions, triggered abilities,
 /// and activated abilities. Items stack on the chain and resolve LIFO.
 ///
+/// TODO(cr-cite): CR 337.1.c is pre-2026-10 numbering ("permanents resolve on
+///   finalize"); candidates: CR 337.2, CR 359.2, CR 401.2. Re-read 337 before
+///   renumbering.
 /// Rules references: CR 335-340, 309, 312, 337.1.c, 354, 359
 
 #include "core/card_db.h"
@@ -35,6 +38,9 @@ public:
                          const std::vector<GameObjectId>& targets);
 
     /// Add a permanent (unit/gear) to the chain as a Pending Item.
+    /// TODO(cr-cite): CR 337.1.c is pre-2026-10 numbering ("permanents resolve
+    ///   on finalize"); candidates: CR 337.2, CR 359.2, CR 401.2. Re-read 337
+    ///   before renumbering.
     /// Permanents resolve immediately on finalize (CR 337.1.c).
     ChainItemId addPermanent(GameObjectId card_obj, PlayerId controller);
 

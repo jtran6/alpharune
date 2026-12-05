@@ -28,7 +28,7 @@ bool isMainDeckType(const CardDef& d);
 
 /// `card` may be a Main Deck card of a deck around `legend` on `legality_date`
 /// (YYYYMMDD): a unit, spell or gear, not a token card, not banned on that
-/// date, inside the legend's Domain Identity (CR 103.1.b), and a Signature
+/// date, inside the legend's Domain Identity (CR 103.2.b), and a Signature
 /// card only with the legend's champion tag (CR 103.3.d.2). The same rule
 /// `RandomDeckBuilder::legendCards` builds its pool from, with the date passed
 /// in instead of read from `legalityDate()`. No allocation.

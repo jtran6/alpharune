@@ -1012,7 +1012,7 @@ TEST_F(PlayCombatFixTest, RecycleSelfCost_TokenCeasesToExistInstead) {
     act.ability_source = gear;
     engine_->testHook_executeIntent(act); settleLikeTheEngine(*engine_);
 
-    EXPECT_EQ(s().getObject(gear).zone, ZoneType::Banishment) << "CR 183.1";
+    EXPECT_EQ(s().getObject(gear).zone, ZoneType::Banishment) << "CR 186.1";
     EXPECT_TRUE(s().player(P1).main_deck.empty()) << "a token is never shuffled into a deck";
     EXPECT_EQ(recycled_announced, 0) << "nothing was recycled into a deck";
 }

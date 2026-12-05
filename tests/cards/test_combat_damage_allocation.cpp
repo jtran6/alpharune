@@ -56,7 +56,7 @@ protected:
 
     // ── CR-compliance checkers run against every emitted Intent ──
 
-    // CR 460.2.c.3 + c.4: every assignment except the last must be exactly
+    // CR 467.2.c.3 + c.4: every assignment except the last must be exactly
     // lethal for its target; only the last may be sub-lethal or over-lethal,
     // and over-lethal is allowed only if there were no other targets to
     // receive damage (i.e., the cascade covered every initial target).
@@ -143,7 +143,7 @@ TEST_F(DamageAllocationTest, SingleTarget_OneOption_AllOnIt) {
     EXPECT_EQ(da[0].damage, 5);  // over-assignment allowed when sole target
 }
 
-// ─── CR 460.2.c.3 worked example: 5 damage among four 3-Might units ────────
+// ─── CR 467.2.c.3 worked example: 5 damage among four 3-Might units ────────
 
 TEST_F(DamageAllocationTest, CRExample_5DamageAmongFour3MightUnits_AllOptionsCRLegal) {
     // The exact case the CR uses in its 460.2.c.3 example. The illegal
@@ -276,7 +276,7 @@ TEST_F(DamageAllocationTest, TankPlusBackline_PriorityOrderStrict) {
 
 TEST_F(DamageAllocationTest, PoolExceedsSumOfLethals_LastTargetOverAssigned) {
     // Three 3-Might units, pool=10 → 3+3+4 (last over-assigned by 1).
-    // CR 460.2.c.4 says this is legal only because no further targets
+    // CR 467.2.c.4 says this is legal only because no further targets
     // remain. The verifier checks that condition.
     makeEngine();
     auto a = placeDefender(3);
@@ -299,7 +299,7 @@ TEST_F(DamageAllocationTest, PoolExceedsSumOfLethals_LastTargetOverAssigned) {
 
 TEST_F(DamageAllocationTest, PoolExceedsSumOfLethals_AnyUnitMayTakeTheExcessWhateverTheTargetOrder) {
     // Three units of 2, 3 and 4 Might and 12 damage: every unit is dealt
-    // lethal and the 3 left over go to the unit named last (CR 460.2.c.4),
+    // lethal and the 3 left over go to the unit named last (CR 467.2.c.4),
     // which may be any of them (460.2.c.6). The set of options must not
     // depend on the order the targets come in, which is the object table's
     // (batch 5b: only the first order the walk met was kept, so which unit
