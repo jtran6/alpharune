@@ -555,7 +555,7 @@ public:
 private:
     /// Body of the expiration step (heal, expire turn-buffs, empty rune
     /// pools, expire delayed abilities). Pulled out so expirationStep
-    /// can loop the body per CR 317.2.f.1.
+    /// can loop the body per CR 317.2.f.
     void doExpirationBody();
 
     // ── Main phase: advance to the decision, then resolve it ──
@@ -626,7 +626,7 @@ private:
     ///   - 460.2.c.4 (no over-assign): only the final assigned target
     ///     receives the trailing leftover.
     ///   - 815 (Tank first) + 826 (Backline last): bucket order is fixed;
-    ///     within each bucket all permutations are enumerated (CR 460.2.c.6).
+    ///     within each bucket all permutations are enumerated (CR 467.2.c.7).
     CombatDamageAdvance advanceCombatDamage(PlayerId assigner,
                                              int total_damage,
                                              const std::vector<GameObjectId>& targets);
@@ -641,14 +641,14 @@ private:
     std::optional<Intent> assignCombatDamage(PlayerId assigner, int total_damage,
                                              const std::vector<GameObjectId>& targets);
     /// The units that can take `assigner`'s combat damage, in tier order
-    /// (Tank, others, Backline; CR 815, 826, 460.2.c.6), ids ascending within
+    /// (Tank, others, Backline; CR 815, 826, 467.2.c.7), ids ascending within
     /// a tier, with each one's tier.
     void combatDamageTiers(PlayerId assigner, const std::vector<GameObjectId>& targets,
                            std::vector<GameObjectId>& flat, std::vector<int>& tier_of) const;
 
     // ── Mulligan ──
     //
-    // Per CR 118, each player gets one mulligan decision in turn order.
+    // Per CR 117, each player gets one mulligan decision in turn order.
     // No reentrancy (a single decision per player, executed atomically
     // via executeMulligan).
     struct MulliganAdvance {

@@ -28,7 +28,7 @@ public:
     }
     void onActivate(CardContext& ctx, const std::vector<GameObjectId>&) override {
         // "Kill this, [E]" were paid as it was activated (the gear is gone;
-        // CR 183.1: a token ceases to exist). The [Add]:
+        // CR 186.1: a token ceases to exist). The [Add]:
         ctx.executor.addFloatingUniversalPower(ctx.controller, 1);
         RIFT_TRACE(ctx.events, "GOLD: kill+[E] -> +1 [A]");
         // "Your Gold [ADD] an additional [1]" (Chem-Baroness): a legend that

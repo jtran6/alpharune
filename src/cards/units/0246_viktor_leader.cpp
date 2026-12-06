@@ -19,7 +19,7 @@ public:
     // unit token into your base."
     TriggerType triggerType() const override { return TriggerType::WhenAFriendlyUnitDies; }
     // "another non-Recruit unit": the dead unit is the trigger's subject and
-    // keeps its tags in the trash (a token keeps them too, CR 183.1).
+    // keeps its tags in the trash (a token keeps them too, CR 186.1).
     bool triggerCondition(const GameState& state, GameObjectId source,
                           PlayerId /*controller*/, TriggerType /*trigger*/,
                           GameObjectId subject) const override {

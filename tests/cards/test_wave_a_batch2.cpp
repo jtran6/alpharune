@@ -201,7 +201,7 @@ TEST_F(Gold564Test, KillSelfAddsOneUniversalPower) {
 
     EXPECT_EQ(state.player(P1).rune_pool.universal_power, 1)
         << "[Add] [A] floats 1 universal power";
-    // Token ceased to exist (CR 183.1) — no longer on board.
+    // Token ceased to exist (CR 186.1) — no longer on board.
     EXPECT_FALSE(state.objectExists(gold) &&
                  state.getObject(gold).location.has_value())
         << "Gold token killed itself off the board";

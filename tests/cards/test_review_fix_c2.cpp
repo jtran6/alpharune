@@ -1081,7 +1081,7 @@ TEST_F(ReviewFixC2Test, DivineJudgment_EachPlayerChoosesWhatToKeep) {
     EXPECT_TRUE(onBoard(x));
     EXPECT_TRUE(onBoard(y));
     EXPECT_FALSE(onBoard(z_token));
-    EXPECT_FALSE(inDeck(P2, z_token)) << "a token ceases to exist (CR 183.1)";
+    EXPECT_FALSE(inDeck(P2, z_token)) << "a token ceases to exist (CR 186.1)";
     EXPECT_TRUE(inHand(P2, h1));
     EXPECT_TRUE(inHand(P2, h3));
     EXPECT_TRUE(inDeck(P2, h2));

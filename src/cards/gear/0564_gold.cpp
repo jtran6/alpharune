@@ -17,7 +17,7 @@ public:
     const CardDef& def() const override { return def_; }
     // "[Reaction] [>] Kill this, [E]: [Add] [A]." Mirrors the SFD Gold token
     //  (id 326): the engine exhausts us as the [E] cost; we add 1 universal
-    //  power and then kill ourselves (token ceases to exist, CR 183.1).
+    //  power and then kill ourselves (token ceases to exist, CR 186.1).
     bool hasActivatedAbility() const override { return true; }
     bool isReactionAbility() const override { return true; }
     // "Kill this, [E]": both are the cost, paid as it is activated (testing

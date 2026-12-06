@@ -1193,6 +1193,9 @@ std::vector<GameObjectId> Card::enumerateLegalTargets(
         if (reqs.must_be_enemy && obj.controller == controller) continue;
         if (reqs.must_be_friendly && obj.controller != controller) continue;
 
+        // TODO(cr-cite): CR 700.x is a placeholder, not a rule; candidates:
+        //   CR 756-758 (Untargetability), CR 355 (choosing targets),
+        //   CR 359.3.e.5 (illegal targets on resolve).
         // Targeting protection (CR 700.x — "can't be chosen by enemy
         // spells and abilities"). Filtered when the candidate is an
         // enemy of `controller`. Friendly targeting still works. Flag

@@ -70,7 +70,7 @@ struct Intent {
     // HideCard — the battlefield slot the card is hidden at.
     BattlefieldId chosen_battlefield = kInvalidId;
 
-    // ChooseBattlefield (setup, CR 480.5 / 481.5) — which card of the
+    // ChooseBattlefield (setup, CR 487.5 / 488.5) — which card of the
     // player's battlefield list (PlayerState::battlefield_pool) they bring.
     // No battlefield exists yet, so this is not a slot and has a type of its
     // own (plans/09 item 9.RR2: it used to travel in `chosen_battlefield`).

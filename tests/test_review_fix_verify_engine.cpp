@@ -1766,7 +1766,7 @@ TEST_F(VerifyEngineTest, Temporary_GivenToAttachedEquipmentThatAlsoPrintsItKills
     EXPECT_TRUE(onBoard(control)) << "printed only, attached: Inactive";
 }
 
-// ═══ 9.U2: "the second player" is who lost the coin toss (CR 116) ═══════════
+// ═══ 9.U2: "the second player" is who lost the coin toss (CR 115) ═══════════
 
 TEST_F(VerifyEngineTest, ChannelPhase_TheExtraRuneGoesToWhoeverDidNotGoFirst) {
     auto fill = [&](PlayerId p) {

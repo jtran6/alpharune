@@ -859,7 +859,7 @@ void GameEngine::setupBattlefields(const DeckSubmission& deck1,
 }
 
 void GameEngine::determineTurnOrder() {
-    // Random coin flip for first player (CR 116)
+    // Random coin flip for first player (CR 115)
     std::uniform_int_distribution<int> coin(0, 1);
     state_.turn.turn_player = coin(rng_) == 0 ? PlayerId::Player1 : PlayerId::Player2;
     state_.turn.starting_player = state_.turn.turn_player;
@@ -930,7 +930,7 @@ void GameEngine::resolveMulliganDecision(const Intent& chosen) {
 }
 
 void GameEngine::runMulligans() {
-    // In turn order, each player may mulligan up to 2 cards (CR 118).
+    // In turn order, each player may mulligan up to 2 cards (CR 117).
     // Bridge: legacy path calls queryAgent between advance + resolve.
     // The step-machine path (C-1 commit 9) will surface advance's legal
     // options out to applyChoice() and feed the chosen Intent back into
@@ -1259,7 +1259,7 @@ void GameEngine::channelPhase() {
 
     // The second player channels an extra rune on their first turn (CR 487.7 /
     // 488.7, the First Turn Process of a 1v1 Duel / Match).
-    // Who went first is what the coin toss recorded (CR 116), not whose turn
+    // Who went first is what the coin toss recorded (CR 115), not whose turn
     // number 0 happens to be: an extra turn or a changed turn order does not
     // make anyone else "the second player".
     const PlayerId first_player = state_.turn.starting_player;
@@ -1302,7 +1302,7 @@ void GameEngine::drawPhase() {
     // not play.
     drawCards(player, 1);
 
-    // Empty rune pools (CR 315.4.d)
+    // Empty rune pools (CR 316.3)
     emptyRunePools();
     // CR 334.2 / 335: what the draw triggered was pending while the phase's
     // tasks were done; it resolves before the Main Phase begins.
@@ -1520,6 +1520,9 @@ void GameEngine::endingStep() {
     events_.emit(PhaseChangedEvent{old_phase, TurnPhase::EndingStep,
                                     state_.turn.turn_player});
 
+    // TODO(cr-cite): CR 423.1.a.2 is pre-2026-10 numbering; candidate:
+    //   CR 424.1.a.2 (Stunned is lost during step 3d of the end-of-turn cleanup;
+    //   check that timing against the Ending Step wording here).
     // CR 423.1.a.2 — Stunned units lose Stunned at the beginning of the
     // NEXT Ending Step (i.e., this one). Phase 6q+ correction: previously
     // cleared in expirationStep which is the wrong CR step.
@@ -1584,7 +1587,7 @@ void GameEngine::expirationStep() {
     events_.emit(PhaseChangedEvent{old_phase, TurnPhase::ExpirationStep,
                                     state_.turn.turn_player});
 
-    // CR 317.2.f.1 — "If any items underwent the FEPR process, return to
+    // CR 317.2.f — "If any items underwent the FEPR process, return to
     // the start of the Expiration Step." Loop the body + chain drain
     // until no chain item resolves during a pass. Phase 6q+ fix —
     // pre-fix, expirationStep was a single pass and any triggers fired
@@ -1617,6 +1620,9 @@ void GameEngine::doExpirationBody() {
     // Heal all units (CR 317.2.b)
     healAllUnits();
 
+    // TODO(cr-cite): CR 423.1.a.2 is pre-2026-10 numbering; candidate:
+    //   CR 424.1.a.2 (Stunned is lost during step 3d of the end-of-turn cleanup;
+    //   check that timing against the Ending Step wording here).
     // (Stun clearing moved to endingStep per CR 423.1.a.2)
 
     // Expire "this turn" effects (CR 317.2.c)
@@ -3074,7 +3080,7 @@ bool GameEngine::payAndQueueAbility(const Intent& intent) {
     }
     // Pay recycle-self cost: the source leaves the board for its OWNER's Main
     // Deck. Gear comes off (CR 719.5), a token ceases to exist instead
-    // (CR 183.1), and the departure is announced like any other.
+    // (CR 186.1), and the departure is announced like any other.
     if (act_cost.recycle_self && state_.getObject(source_id).location.has_value()) {
         auto& src = state_.getObject(source_id);
         RIFT_TRACE(events_, "ACTIVATE_COST: recycle self " + src.name);
@@ -3109,7 +3115,7 @@ bool GameEngine::payAndQueueAbility(const Intent& intent) {
             effect_executor_->discardCards(player, act_cost.discard_count);
         } else {
             // Typed discard ("Discard a spell" / "Discard a gear"): the
-            // player chooses which matching card, one at a time (CR 422.1.a),
+            // player chooses which matching card, one at a time (CR 423.1.a),
             // asked even when only one matches, as an untyped discard is.
             for (int n = 0; n < act_cost.discard_count; ++n) {
                 const auto matching = typedDiscards();
@@ -4118,6 +4124,9 @@ void GameEngine::executePlayCard(const Intent& intent) {
         }
     }
 
+    // TODO(cr-cite): CR 337.1.c is pre-2026-10 numbering ("permanents resolve
+    //   on finalize"); candidates: CR 337.2, CR 359.2, CR 401.2. Re-read 337
+    //   before renumbering.
     // Route through chain — permanent resolves immediately at Finalize (CR 337.1.c)
     const ChainItemId permanent_item = chain_manager_->addPermanent(intent.card, intent.player);
     placeBelowWhatItsPlayTriggered(permanent_item, first_new_item);
@@ -5062,6 +5071,9 @@ void GameEngine::runChain() {
         [this](PlayerId player, const std::vector<Intent>& actions) -> Intent {
             return queryAgentForChain(player, actions);
         },
+        // TODO(cr-cite): CR 337.1.c is pre-2026-10 numbering ("permanents
+        //   resolve on finalize"); candidates: CR 337.2, CR 359.2, CR 401.2.
+        //   Re-read 337 before renumbering.
         // Permanent resolution callback (CR 337.1.c)
         [this](const ChainItem& item) {
             resolvePermanent(item);
@@ -5252,6 +5264,9 @@ void GameEngine::resolveSpell(const ChainItem& item) {
 }
 
 void GameEngine::resolvePermanent(const ChainItem& item) {
+    // TODO(cr-cite): CR 337.1.c is pre-2026-10 numbering ("permanents resolve
+    //   on finalize"); candidates: CR 337.2, CR 359.2, CR 401.2. Re-read 337
+    //   before renumbering.
     // CR 337.1.c / CR 359.2: Permanent leaves chain, becomes game object on board.
     // Location was pre-selected during executePlayCard and stored on the object.
     auto& card = state_.getObject(item.source);
@@ -5274,12 +5289,15 @@ void GameEngine::resolvePermanent(const ChainItem& item) {
     // Units enter exhausted (CR 143.4) unless Accelerate / an "enters ready" effect
     if (card.isUnit()) {
         bool enters_ready = false;
-        // Accelerate (CR 805.1.a): "You may pay [1] and 1 Power as an
+        // Accelerate (CR 805.1.b): "As you play me, you may pay [1][C] as an
         // additional cost. If you do, I enter ready."
-        //   • CR 805.1.a.1 — single-domain unit: Power must match the
-        //     unit's domain.
-        //   • CR 805.1.a.2 — multi-domain or no-domain unit: Power may be
-        //     any domain (i.e., [A]).
+        //   • CR 805.1.b.1 — a unit with one or more domains (multi-domain
+        //     included): the Power must match one of THAT unit's domains.
+        //   • CR 805.1.b.2 — a unit with no domain: the Power may be of any
+        //     domain (i.e., [A]).
+        // (The pre-October 805.1.a.2 let a multi-domain unit pay [A]; the
+        // current rules don't. decideAccelerate / offerAccelerateOnItsOwn
+        // pay it with the unit's own Domains; test_accelerate_domains.cpp.)
         // The "you may" makes this OPTIONAL — surfaced as a yes/no
         // decision to the agent. (Previously auto-applied whenever
         // affordable, which silently spent the player's energy + rune
@@ -5556,7 +5574,7 @@ void GameEngine::executeStandardMove(const Intent& intent) {
         auto bf_id = std::get<BattlefieldLocation>(dest).id;
         auto& bf = getBattlefield(bf_id);
 
-        // CR 459.2.b.3.a / .4.a — units arriving during ongoing combat
+        // CR 466.2.c.3.a — units arriving during ongoing combat
         // inherit the appropriate combat designation. Phase 6q+ fix:
         // previously the unit sat with combat_designation = None and
         // didn't contribute to damage assignment / step resolution.
@@ -5572,7 +5590,7 @@ void GameEngine::executeStandardMove(const Intent& intent) {
             }
         }
 
-        // Contested if moving to a BF we don't control (CR 187.3.a)
+        // Contested if moving to a BF we don't control (CR 190.3.a)
         if (!bf.controller.has_value() || *bf.controller != intent.player) {
             if (!bf.is_contested) {
                 bf.is_contested = true;
@@ -5605,7 +5623,7 @@ void GameEngine::executeMulligan(const Intent& intent) {
 
     if (intent.cards_to_mulligan.empty()) return;
 
-    // Set aside chosen cards (CR 118.1)
+    // Set aside chosen cards (CR 117.1)
     std::vector<GameObjectId> set_aside;
     for (auto card_id : intent.cards_to_mulligan) {
         auto it = std::find(ps.hand.begin(), ps.hand.end(), card_id);
@@ -5619,7 +5637,7 @@ void GameEngine::executeMulligan(const Intent& intent) {
         }
     }
 
-    // Draw replacements (CR 118.2). Snapshot hand size so we can emit
+    // Draw replacements (CR 117.2). Snapshot hand size so we can emit
     // explicit "MULLIGAN: drew X" lines for the replacements (the
     // executor's generic DREW: lines also fire, but the spell-prefixed
     // form makes the connection scan-able in the trace).
@@ -5634,7 +5652,7 @@ void GameEngine::executeMulligan(const Intent& intent) {
                          ") — PRIVATE to " + toString(intent.player));
     }
 
-    // Recycle set-aside cards to bottom of deck in random order (CR 118.3)
+    // Recycle set-aside cards to bottom of deck in random order (CR 117.3)
     // The owner knows which cards went down, not their order; the opponent
     // knows only how many.
     // Shuffled from an order of the cards, not of their ids (batch 5d N1).
@@ -7110,6 +7128,9 @@ void GameEngine::generateSpellActions(PlayerId player, bool action_ok,
         // Get legal targets for this spell via Card object
         Card* spell_card = card_registry_.get(card.card_def_id);
 
+        // TODO(cr-cite): CR 700.x is a placeholder, not a rule; candidates:
+        //   CR 756-758 (Untargetability), CR 355 (choosing targets),
+        //   CR 359.3.e.5 (illegal targets on resolve).
         // Universal legality gate (CR 700.x). Default impl preserves the
         // historical "needs target but none exist" behavior; counter spells
         // with no chain target override this so they're not offered as legal
@@ -7583,6 +7604,9 @@ void GameEngine::generateActivateAbilityActions(PlayerId player,
             if (act_cost.xp_cost > 0 &&
                 state_.player(player).xp < act_cost.xp_cost) continue;
 
+            // TODO(cr-cite): CR 700.x is a placeholder, not a rule;
+            //   candidates: CR 756-758 (Untargetability), CR 355 (choosing
+            //   targets), CR 359.3.e.5 (illegal targets on resolve).
             // Universal legality gate (CR 700.x). For multi-ability cards
             // the per-ability target requirements live on the descriptor;
             // ALWAYS consult ab.targets first. Only fall back to the
@@ -7921,7 +7945,7 @@ void GameEngine::runCombat(BattlefieldId bf_id) {
     // turn back in a Neutral State.
     state_.turn.ns_state = NeutralShowdownState::Showdown;
 
-    // Determine attacker/defender (CR 459.2.b)
+    // Determine attacker/defender (CR 466.2.c)
     bf.attacker = bf.contested_by;
     bf.defender = opponent(bf.contested_by);
     RIFT_TRACE(events_, "COMBAT: BF#" + toString(bf_id) + " attacker=" +
@@ -7968,7 +7992,7 @@ void GameEngine::runCombat(BattlefieldId bf_id) {
     }
 
     // Drain any WhenIAttack / WhenIDefend / WhenIAttackOrDefend triggers
-    // that the CombatStartedEvent dispatched to the chain (CR 459.2.d).
+    // that the CombatStartedEvent dispatched to the chain (CR 466.2.d).
     // Pre-2026-05-19 engine-audit CRITICAL #2: addAbility put these on
     // the chain but nothing called runChain() — they sat until a
     // showdown spell happened to be played, OR until the post-combat
@@ -8057,7 +8081,7 @@ void GameEngine::combatDamageStep(BattlefieldId bf_id) {
                          " ATK=[" + att_str + "] DEF=[" + def_str + "]");
     }
 
-    // Reorder targets: Tank first, Backline last (CR 460.2.c). Dune Surfer's
+    // Reorder targets: Tank first, Backline last (CR 467.2.c). Dune Surfer's
     // "you ignore [Tank]" is the assigner's flag: a unit with both keywords
     // is then Backline only, and is not sorted first (CR 467.2.c.8).
     const bool attacker_ignores_tank =
@@ -8083,21 +8107,21 @@ void GameEngine::combatDamageStep(BattlefieldId bf_id) {
     sortByTankBackline(att_units, defender_ignores_tank);
     sortByTankBackline(def_units, attacker_ignores_tank);
 
-    // Sum attacker might (CR 460.2.a) — stunned units contribute 0 (CR 423)
+    // Sum attacker might (CR 467.2.a) — stunned units contribute 0 (CR 424)
     int att_might = 0;
     for (auto uid : att_units) {
         auto& u = state_.getObject(uid);
         if (!u.dealsNoCombatDamage()) att_might += u.current_might;
     }
 
-    // Sum defender might (CR 460.2.b)
+    // Sum defender might (CR 467.2.b)
     int def_might = 0;
     for (auto uid : def_units) {
         auto& u = state_.getObject(uid);
         if (!u.dealsNoCombatDamage()) def_might += u.current_might;
     }
 
-    // Both players assign damage to opponent's units (CR 460.2.c).
+    // Both players assign damage to opponent's units (CR 467.2.c).
     // Tank must be assigned lethal before non-Tank. Backline assigned last.
     // Agent chooses distribution within those constraints.
     //
@@ -8383,7 +8407,7 @@ GameEngine::CombatDamageAdvance GameEngine::advanceCombatDamage(
                 const int left = remaining - assigned;
                 // Same set fully served -> same continuations: expand once.
                 // Not once every unit is served: the damage left over goes to
-                // the last unit served (CR 460.2.c.4), which differs between
+                // the last unit served (CR 467.2.c.4), which differs between
                 // the orders that reach that set, so each is an assignment of
                 // its own. (Pruning it kept only the first order the walk met,
                 // which follows object ids: batch 5b, found by the relabelled-
@@ -8438,10 +8462,10 @@ void GameEngine::combatResolutionStep(BattlefieldId bf_id) {
     const PlayerId attacker = *getBattlefield(bf_id).attacker;
     const PlayerId defender = *getBattlefield(bf_id).defender;
 
-    // Combat Cleanup: heal all units, kill lethally damaged (CR 461.1.a)
+    // Combat Cleanup: heal all units, kill lethally damaged (CR 468.1.a)
     processLethalDamage();
 
-    // Heal surviving units (CR 461.1.a.1)
+    // Heal surviving units (CR 468.1.a.1)
     for (auto& [id, obj] : state_.objects.atLocation(LocationId{BattlefieldLocation{bf_id}})) {
         if (obj.isUnit() && obj.isAtBattlefield()) {
             auto unit_bf = obj.battlefieldId();
@@ -8451,7 +8475,7 @@ void GameEngine::combatResolutionStep(BattlefieldId bf_id) {
         }
     }
 
-    // Recall attackers if defenders still present (CR 461.1.a.2)
+    // Recall attackers if defenders still present (CR 468.1.a.2)
     auto att_remaining = state_.unitsAt(BattlefieldLocation{bf_id}, attacker);
     auto def_remaining = state_.unitsAt(BattlefieldLocation{bf_id}, defender);
 
@@ -8459,7 +8483,7 @@ void GameEngine::combatResolutionStep(BattlefieldId bf_id) {
     if (!att_remaining.empty() && !def_remaining.empty()) {
         recalled = true;
         // Both still have units = a tie. Normally only attackers recall
-        // (CR 461.1.a.2). Symbol of the Solari (227): if the attacker controls
+        // (CR 468.1.a.2). Symbol of the Solari (227): if the attacker controls
         // it, recall ALL units (attackers AND defenders) instead.
         const bool recall_all = state_.player(attacker).recall_all_on_attacker_tie;
         // A recall is not a move (CR 458): no UnitMovedEvent, no move count.
@@ -8479,7 +8503,7 @@ void GameEngine::combatResolutionStep(BattlefieldId bf_id) {
     // lethal damage included.)
     if (!state_.game_over) runChain();
 
-    // Determine combat result (CR 461.3)
+    // Determine combat result (CR 468.3)
     att_remaining = state_.unitsAt(BattlefieldLocation{bf_id}, attacker);
     def_remaining = state_.unitsAt(BattlefieldLocation{bf_id}, defender);
 
@@ -8636,7 +8660,7 @@ void GameEngine::scoreConquer(PlayerId player, BattlefieldId bf,
         return;
     }
 
-    // Can only score once per BF per turn (CR 465)
+    // Can only score once per BF per turn (CR 472)
     if (ps.battlefields_scored_this_turn.count(bf)) return;
 
     // Only now has `player` conquered `bf`: a Conquer is one of the two ways
@@ -8744,6 +8768,9 @@ void GameEngine::scoreHold(PlayerId player, BattlefieldId bf) {
         return;
     }
 
+    // TODO(cr-cite): CR 466.1.b.1 is pre-2026-10 numbering and its
+    //   Hold/Winning-Point wording was removed; candidates: CR 473.1.a.1
+    //   (non-Conquer points are not restricted), CR 473.1.b.
     // Hold always grants Winning Point (CR 466.1.b.1)
     ps.score++;
     ps.hold_points_this_turn++;
@@ -8761,7 +8788,7 @@ bool GameEngine::isWinningPointAttempt(PlayerId player) const {
 }
 
 bool GameEngine::canGainWinningPointViaConquer(PlayerId player) const {
-    // Must have scored every battlefield this turn (CR 466.1.b.2)
+    // Must have scored every battlefield this turn (CR 473.1.b.1)
     return state_.player(player).battlefields_scored_this_turn.size() >=
            state_.totalBattlefields();
 }
@@ -9792,7 +9819,7 @@ bool GameEngine::checkWinCondition() {
     // The points needed to win, including battlefields that change it.
     const int effective_victory = effect_executor_->effectiveVictoryScore();
 
-    // A player wins if they have >= victory score AND more than opponent (CR 467)
+    // A player wins if they have >= victory score AND more than opponent (CR 474)
     for (auto pid : {PlayerId::Player1, PlayerId::Player2}) {
         auto& ps = state_.player(pid);
         auto& opp = state_.player(opponent(pid));
@@ -10164,7 +10191,7 @@ void GameEngine::shuffleRuneDeck(PlayerId player) {
 // ═══════════════════════════════════════════════════════════════════════════════
 
 int GameEngine::availablePower(PlayerId player, Domain domain) const {
-    // Power comes from recycling a rune of matching domain (CR 163.2.b)
+    // Power comes from recycling a rune of matching domain (CR 164.2.b)
     // Each rune in base (exhausted or ready) of matching domain can be recycled for 1 Power
     int count = 0;
     auto base_loc = BaseLocation{player};
@@ -11268,7 +11295,7 @@ void GameEngine::killUnit(GameObjectId unit_id) {
     auto was_at = unit.location;
     int might = unit.current_might;
 
-    // CR 183.1: tokens cease to exist when leaving the board. Route
+    // CR 186.1: tokens cease to exist when leaving the board. Route
     // them to Banishment (no trash entry) instead of trash. Matches
     // EffectExecutor::killObject — same rule, different kill path
     // (this one is combat lethal damage; killObject is for spell-
@@ -11283,7 +11310,7 @@ void GameEngine::killUnit(GameObjectId unit_id) {
         state_.player(unit.owner).trash.push_back(unit_id);
         settleInTrash(state_, events_, unit_id);
     } else {
-        RIFT_TRACE(events_, "  TOKEN CEASES TO EXIST (CR 183.1): " + unit.name +
+        RIFT_TRACE(events_, "  TOKEN CEASES TO EXIST (CR 186.1): " + unit.name +
                          " (id=" + toString(unit_id) + ")");
     }
 

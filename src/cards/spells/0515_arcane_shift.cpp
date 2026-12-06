@@ -66,7 +66,7 @@ public:
         // 420.3.b.2). The OWNER plays it, so the owner chooses — not the
         // spell's controller when the unit is one they took control of
         // (testing phase R11, as M4 for Thrill of the Hunt). A token is not
-        // played back (CR 183.1).
+        // played back (CR 186.1).
         std::optional<LocationId> back_to;
         const bool replay = unit != kInvalidId && !ctx.state.getObject(unit).isToken();
         if (replay) {

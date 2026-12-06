@@ -192,7 +192,7 @@ void EffectExecutor::dealDamage(GameObjectId target, int amount,
     // Lotus Trap [575] ("Double all damage that would be dealt to it this
     // turn") and cleared at end of turn in resetTurnTracking. Applies to
     // every damage source — spells, abilities, combat damage — until
-    // expiration. Per CR 437, this is a replacement effect on the
+    // expiration. Per CR 438, this is a replacement effect on the
     // damage-dealing step.
     int dealt = amount;
     if (obj.damage_doubled_this_turn && amount > 0) {
@@ -630,7 +630,7 @@ void EffectExecutor::killObject(GameObjectId target) {
 
         int might = obj.current_might;
         const bool is_token = (obj.isToken());
-        // CR 183.1: tokens cease to exist when leaving the board. Route
+        // CR 186.1: tokens cease to exist when leaving the board. Route
         // them to Banishment and skip the player's trash vector so
         // they're truly gone. Non-token units go to trash as usual.
         obj.zone = is_token ? ZoneType::Banishment : ZoneType::Trash;
@@ -642,7 +642,7 @@ void EffectExecutor::killObject(GameObjectId target) {
             state_.player(obj.owner).trash.push_back(target);
             settleInTrash(state_, events_, target);
         } else {
-            RIFT_TRACE(events_, "  TOKEN CEASES TO EXIST (CR 183.1): " + obj.name +
+            RIFT_TRACE(events_, "  TOKEN CEASES TO EXIST (CR 186.1): " + obj.name +
                              " (id=" + toString(target) + ")");
         }
 
@@ -685,7 +685,7 @@ void EffectExecutor::killObject(GameObjectId target) {
             state_.player(obj.owner).trash.push_back(target);
             settleInTrash(state_, events_, target);
         } else {
-            RIFT_TRACE(events_, "  TOKEN CEASES TO EXIST (CR 183.1): " + obj.name +
+            RIFT_TRACE(events_, "  TOKEN CEASES TO EXIST (CR 186.1): " + obj.name +
                              " (id=" + toString(target) + ")");
         }
 
@@ -749,7 +749,7 @@ int EffectExecutor::scorePoints(PlayerId player, int amount) {
     RIFT_TRACE(events_, std::string("SCORE: ") + toString(player) + " +" +
                      std::to_string(amount) + " via effect -> " + std::to_string(ps.score));
     events_.emit(PointsGainedEvent{player, amount, ps.score});
-    // CR 466.1.a.1: points from effects have no Winning Point restriction.
+    // CR 473.1.a.1: points from effects have no Winning Point restriction.
     const auto& opp = state_.player(opponent(player));
     if (!state_.game_over && ps.score >= effectiveVictoryScore() && ps.score > opp.score) {
         state_.game_over = true;
@@ -1202,7 +1202,7 @@ void EffectExecutor::putIntoDeckFromBoard(GameObjectId target, bool to_top) {
     auto& obj = state_.getObject(target);
     obj.location = std::nullopt;
     if (token) {
-        obj.zone = ZoneType::Banishment;   // CR 183.1: it ceases to exist
+        obj.zone = ZoneType::Banishment;   // CR 186.1: it ceases to exist
     } else if (to_top) {
         deck::putOnTop(state_, owner, target, deck::Place::Public, knowledge::everyone());
     } else {
@@ -1237,7 +1237,7 @@ void EffectExecutor::bounceToHand(GameObjectId target) {
     auto was_at = obj.location;
     auto controller = obj.controller;
 
-    // CR 183.1: "If a token is put into any Non-Board Zone besides the
+    // CR 186.1: "If a token is put into any Non-Board Zone besides the
     // chain, it ceases to exist immediately after moving to its new
     // zone." So a bounced token never actually lands in hand — it's
     // gone the moment it leaves the board. We keep the GameObject
@@ -1247,7 +1247,7 @@ void EffectExecutor::bounceToHand(GameObjectId target) {
     if (obj.isToken()) {
         RIFT_TRACE(events_, "EFFECT: bounce " + obj.name + " (id=" +
                          toString(target) +
-                         ") — token ceases to exist (CR 183.1)");
+                         ") — token ceases to exist (CR 186.1)");
         obj.zone = ZoneType::Banishment;
         obj.location = std::nullopt;
         events_.emit(LeftBoardEvent{target, controller, obj.card_type,
@@ -1868,7 +1868,7 @@ void EffectExecutor::stunUnitBy(GameObjectId target, GameObjectId stunner_source
     auto& obj = state_.getObject(target);
 
     if (!onBoard(obj)) return;
-    // CR 423: already stunned units can't be stunned again
+    // CR 424: already stunned units can't be stunned again
     if (obj.is_stunned) return;
     if (hostileEffectReplaced(state_, events_, *this, card_registry_, target,
                               Card::HostileEffect::Stun)) return;
@@ -1904,7 +1904,7 @@ void EffectExecutor::discardCards(PlayerId player, int count) {
     for (int i = 0; i < count && !ps.hand.empty(); ++i) {
         GameObjectId to_discard = kInvalidId;
 
-        // CR 422.1.a — discarding always prompts even when only one card
+        // CR 423.1.a — discarding always prompts even when only one card
         // is in hand. The decision is forced (single option) but surfacing
         // it through the agent gives consistent decision-counter / trace
         // semantics. Phase 6q+ fix: pre-fix the 1-card case skipped the
@@ -1977,19 +1977,19 @@ void EffectExecutor::applyDiscard(PlayerId player, GameObjectId card_id) {
 void EffectExecutor::recycleCards(PlayerId effect_controller,
                                    const std::vector<GameObjectId>& cards,
                                    knowledge::Seers shown) {
-    // CR 416.1.c: each card goes to the BOTTOM of its OWNER'S main deck,
+    // CR 417.1.c: each card goes to the BOTTOM of its OWNER'S main deck,
     // not the effect-controller's. Phase 6q+ fix — pre-fix the
     // effect_controller's deck was used, which meant Sabotage-style
     // "recycle opponent's card" effects mistakenly pushed the opponent's
     // card onto the caster's deck. Iterate per owner so each card lands
     // in the correct deck.
     //
-    // CR 416.5 — Main Deck multi-recycle is RANDOM order.
-    // CR 416.5.a — Rune Deck multi-recycle is OWNER'S CHOICE; we use
+    // CR 417.5 — Main Deck multi-recycle is RANDOM order.
+    // CR 417.5.a — Rune Deck multi-recycle is OWNER'S CHOICE; we use
     // input order as the choice (caller decides; no shuffle).
     // A permanent recycled from the board leaves it like any other departure:
     // what is attached comes off first (CR 719.5), a token ceases to exist
-    // instead of entering a deck (CR 183.1), and the departure is announced
+    // instead of entering a deck (CR 186.1), and the departure is announced
     // once the card is in its deck.
     struct Left { GameObjectId id; PlayerId controller; CardType type; LocationId was_at; };
     std::vector<Left> left_board;
@@ -2006,7 +2006,7 @@ void EffectExecutor::recycleCards(PlayerId effect_controller,
             const LocationId was_at = *obj.location;
             if (obj.isToken()) {
                 RIFT_TRACE(events_, "EFFECT: recycle " + obj.name + " (id=" + toString(cid) +
-                                 ") — token ceases to exist (CR 183.1)");
+                                 ") — token ceases to exist (CR 186.1)");
                 const PlayerId controller = obj.controller;
                 obj.zone = ZoneType::Banishment;
                 obj.location = std::nullopt;
@@ -2039,7 +2039,7 @@ void EffectExecutor::recycleCards(PlayerId effect_controller,
         for (const auto& [id, place] : came_from) if (id == cid) return place;
         return deck::Place::Public;
     };
-    // Partition: shuffle only the non-rune subset (per CR 416.5).
+    // Partition: shuffle only the non-rune subset (per CR 417.5).
     std::vector<GameObjectId> shuffleable;
     std::vector<GameObjectId> rune_ordered;
     for (auto cid : to_recycle) {
@@ -2186,7 +2186,7 @@ void EffectExecutor::banishObject(GameObjectId target, PlayerId by) {
     const bool is_token = obj.isToken();
     obj.zone = ZoneType::Banishment;
     obj.location = std::nullopt;
-    // CR 183.1: a token ceases to exist instead of sitting in banishment.
+    // CR 186.1: a token ceases to exist instead of sitting in banishment.
     if (!is_token) {
         state_.player(obj.owner).banishment.push_back(target);
         state_.player(obj.owner).cards_banished_this_turn++;
@@ -2287,7 +2287,7 @@ void EffectExecutor::channelRunes(PlayerId player, int count, bool enter_exhaust
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// Add abilities (CR 429) — floating energy / power / universal power
+// Add abilities (CR 430) — floating energy / power / universal power
 // ═══════════════════════════════════════════════════════════════════════════════
 
 Prompt EffectExecutor::promptHere(PlayerId decider, PromptKind kind, std::string question,
@@ -2530,6 +2530,9 @@ void EffectExecutor::copyUnit(GameObjectId token_id, GameObjectId source_id) {
     RIFT_TRACE(events_, "COPY: " + token.name + " (id=" + toString(token_id) +
                      ") becomes copy of " + src.name + " (id=" + toString(source_id) + ")");
 
+    // TODO(cr-cite): CR 472.1.b.3 is pre-2026-10 numbering; candidates:
+    //   CR 446.1 / 446.3 (Copy), CR 479.1.b.1 (copyable traits = printed or
+    //   copied traits).
     // Copy PRINTED traits (CR 472.1.b.3) — look up from CardDB when
     // src has a card_def_id, so a copy of a buffed/aura'd unit takes its
     // pristine printed values, not the live state. Falls back to src's
@@ -2774,7 +2777,7 @@ void EffectExecutor::replaceBattlefieldWithToken(BattlefieldId target_bf,
     }
     if (!slot) return;
 
-    // Banish the original BF card (CR 438): move to its owner's banishment.
+    // Banish the original BF card (CR 439): move to its owner's banishment.
     // It leaves play like anything else: what is in Banishment is a new
     // object (CR 124.1) with none of the state it had as a battlefield
     // (leftBoard — the path every way out of play ends in).
@@ -2847,7 +2850,7 @@ bool EffectExecutor::restoreReplacedBattlefield(BattlefieldId target_bf) {
     const GameObjectId original = *slot->replaced_card;
     const GameObjectId token = slot->card_object_id;
 
-    // The token battlefield leaves play: it ceases to exist (CR 183.1) and,
+    // The token battlefield leaves play: it ceases to exist (CR 186.1) and,
     // like anything that leaves, keeps no state (leftBoard).
     if (state_.objectExists(token)) {
         auto& tok = state_.getObject(token);
@@ -3142,7 +3145,7 @@ std::vector<GameObjectId> EffectExecutor::revealAndChoose(PlayerId player, int c
                                          knowledge::everyone()));
     }
 
-    // Per CR 424, Reveal is PUBLIC — every player sees each card.
+    // Per CR 425, Reveal is PUBLIC — every player sees each card.
     // Emit CardRevealedEvent with revealed_to_all=true so a future
     // observation tracker (Phase 10) can record the public observation
     // for both seats. Trace already logged the "REVEALED" line below;

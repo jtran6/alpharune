@@ -1,5 +1,5 @@
 /// @file test_tokens_cease_to_exist.cpp
-/// Regression tests for CR 183.1 — "If a token is put into any Non-Board
+/// Regression tests for CR 186.1 — "If a token is put into any Non-Board
 /// Zone besides the chain, it ceases to exist immediately after moving
 /// to its new zone."
 ///
@@ -9,7 +9,7 @@
 /// non-existent card from P1's hand to P2, contaminating the
 /// observation memory bank.
 ///
-/// Tests cover the two on-board exits that previously violated CR 183.1:
+/// Tests cover the two on-board exits that previously violated CR 186.1:
 ///   - bounceToHand on a token → token goes to Banishment, NOT hand
 ///   - killObject on a token → token goes to Banishment, NOT trash
 /// Non-token units are unchanged (still go to hand / trash as before).
@@ -59,7 +59,7 @@ TEST_F(CardTestFixture, BounceToHand_TokenCeasesToExist) {
 
     // The token must NOT appear in the player's hand vector.
     EXPECT_FALSE(inHand(P1, bird))
-        << "CR 183.1: a token bounced from board must cease to exist, "
+        << "CR 186.1: a token bounced from board must cease to exist, "
            "not land in hand.";
 
     // It must NOT appear in the player's banishment vector either —
@@ -80,7 +80,7 @@ TEST_F(CardTestFixture, BounceToHand_TokenCeasesToExist) {
 }
 
 TEST_F(CardTestFixture, BounceToHand_NonTokenUnitStillGoesToHand) {
-    // Regression-guard: the CR 183.1 fix must NOT affect real cards.
+    // Regression-guard: the CR 186.1 fix must NOT affect real cards.
     // A non-token unit (super_type != Token) still bounces to hand.
     auto real_unit = addUnit(P1, /*def_id=*/kInvalidId, /*might=*/3,
                               /*at_bf=*/0);
@@ -107,7 +107,7 @@ TEST_F(CardTestFixture, KillObject_TokenCeasesToExist_NotInTrash) {
     exec.killObject(bird);
 
     EXPECT_FALSE(inTrash(P1, bird))
-        << "CR 183.1: a dying token must cease to exist, not land in "
+        << "CR 186.1: a dying token must cease to exist, not land in "
            "trash. Putting it in trash would let Sabotage/Stacked Deck/"
            "recycle effects rebuild it later — that's wrong.";
     EXPECT_EQ(trashSize(P1), trash_before);
@@ -115,7 +115,7 @@ TEST_F(CardTestFixture, KillObject_TokenCeasesToExist_NotInTrash) {
 }
 
 // Note: GameEngine::killUnit (the combat lethal-damage kill path) has
-// the same CR 183.1 banish-token logic as EffectExecutor::killObject,
+// the same CR 186.1 banish-token logic as EffectExecutor::killObject,
 // but it's a private method, so we can't unit-test it directly here.
 // Coverage relies on:
 //   - the identical-shape fix being applied in both code paths
@@ -124,7 +124,7 @@ TEST_F(CardTestFixture, KillObject_TokenCeasesToExist_NotInTrash) {
 //   - the EffectExecutor::killObject tests below covering the shared
 //     correctness contract.
 // The combat path will be exercised end-to-end by MCTS replays — the
-// trace line "TOKEN CEASES TO EXIST (CR 183.1)" should appear whenever
+// trace line "TOKEN CEASES TO EXIST (CR 186.1)" should appear whenever
 // a token dies in combat.
 
 TEST_F(CardTestFixture, KillObject_NonTokenUnitStillGoesToTrash) {
@@ -166,7 +166,7 @@ TEST_F(CardTestFixture, BouncedTokenDoesNotAppearInOpponentHandEnumeration) {
 //
 // LeBlanc deck mechanic: Mirror Image plays a Reflection token, then
 // copyUnit makes it a copy of a target unit (e.g. LeBlanc, Fragmented).
-// The copy gains the source's Deathknell. When the copy dies, CR 183.1
+// The copy gains the source's Deathknell. When the copy dies, CR 186.1
 // says it ceases to exist — but the Deathknell MUST still trigger,
 // because the trigger fires off `UnitDiedEvent` (queued before the
 // cease-to-exist transition), and the chain item carries the token's
@@ -222,7 +222,7 @@ TEST_F(CardTestFixture, ReflectionCopyEmitsUnitDiedEventWithCardDefId) {
     EXPECT_EQ(died_id, refl);
     EXPECT_EQ(died_controller, P1);
 
-    // The token itself ceases to exist (CR 183.1) — Banishment, no
+    // The token itself ceases to exist (CR 186.1) — Banishment, no
     // trash entry. The Deathknell trigger queued from UnitDiedEvent
     // resolves later via the chain; it reads the chain item's stored
     // card_def_id (734) rather than the now-banished GameObject's

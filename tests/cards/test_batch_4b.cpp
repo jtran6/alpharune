@@ -905,7 +905,7 @@ TEST_F(Batch4bTest, D46_IvernFriendToAll_TheTagIsChosenAsHeIsPlayed) {
 }
 
 // ─── B7  Combat damage: no legal assignment is withheld ─────────────────────
-// CR 460.2.c.6: units of one tier may take lethal damage in any order. With 8
+// CR 467.2.c.7: units of one tier may take lethal damage in any order. With 8
 // one-Might defenders and 4 damage, every set of 4 of them is a legal outcome:
 // C(8,4) = 70 of them, more than the old cap of 64 options.
 TEST_F(Batch4bTest, B7_EveryLethalSetOfUnitsIsOffered) {

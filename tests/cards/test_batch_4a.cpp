@@ -1032,7 +1032,7 @@ TEST_F(Batch4aTest, F3_GreenFather_TheReplacedBattlefieldLeavesAsANewObject) {
     o(gardens).temp_might_bonus = 2;
     AcceptingEnginePathAgent yes;
     fireTriggerThroughEngine(father, TriggerType::WhenIConquerOrHold, &yes, gardens);
-    ASSERT_EQ(o(gardens).zone, ZoneType::Banishment) << "replaced (CR 438)";
+    ASSERT_EQ(o(gardens).zone, ZoneType::Banishment) << "replaced (CR 439)";
     EXPECT_FALSE(carriesBoardState(o(gardens)));
     const GameObjectId brush = state.battlefields[0].card_object_id;
     ASSERT_NE(brush, gardens);
