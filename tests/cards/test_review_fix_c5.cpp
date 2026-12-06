@@ -28,7 +28,6 @@ constexpr CardDefId kMegaMech = 88;            // unit, [7], Mech, 8 [M]
 constexpr CardDefId kMobilize = 134;           // spell, [2]
 constexpr CardDefId kKrakenHunter = 150;       // unit, [3][O][O]
 constexpr CardDefId kDazzlingAurora = 160;     // gear, [9]
-constexpr CardDefId kShipyardSkulker = 175;    // unit, [3], 3 [M], no text
 constexpr CardDefId kScrapheap = 182;          // gear: "When this is ... killed, draw 1."
 constexpr CardDefId kSpectralMatron = 226;
 constexpr CardDefId kAlbusFerros = 230;

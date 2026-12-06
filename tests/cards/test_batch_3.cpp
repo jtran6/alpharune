@@ -55,7 +55,6 @@ constexpr CardDefId kDragonsRage = 255;
 constexpr CardDefId kStormbringer = 248;
 constexpr CardDefId kDecreeOfInsight = 848;
 constexpr CardDefId kPitRookie = 136;       // a Body unit
-constexpr CardDefId kShipyardSkulker = 175;  // 3 [M], no text
 constexpr CardDefId kAzirSovereign = 497;
 constexpr CardDefId kTornadoWarrior = 886;
 constexpr CardDefId kEvelynnEntrancing = 703;

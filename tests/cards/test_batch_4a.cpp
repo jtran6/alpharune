@@ -29,7 +29,6 @@ constexpr CardDefId kSpriteCall = 94;
 constexpr CardDefId kStupefy = 95;
 constexpr CardDefId kWatchfulSentry = 96;
 constexpr CardDefId kThousandTailedWatcher = 116;
-constexpr CardDefId kShipyardSkulker = 175;
 constexpr CardDefId kFadingMemories = 180;
 constexpr CardDefId kFortifiedPosition = 274;
 constexpr CardDefId kVilemawsLair = 290;

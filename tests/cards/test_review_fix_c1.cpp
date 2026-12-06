@@ -65,7 +65,6 @@ constexpr CardDefId kVirtuoso = 782;
 constexpr CardDefId kPiltoverEnforcer = 783;
 // Props
 constexpr CardDefId kPlayfulPhantom = 49;     // vanilla unit, [5], 5 [M]
-constexpr CardDefId kShipyardSkulker = 175;   // vanilla unit, [3], 3 [M]
 constexpr CardDefId kSkySplitter = 14;        // spell, costs [5] or more
 constexpr CardDefId kGold326 = 326;           // the Gold token's card
 constexpr CardDefId kBFSword = 482;           // Equipment, +3 [M]

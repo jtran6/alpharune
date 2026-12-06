@@ -668,7 +668,6 @@ TEST_F(Batch1b, G13_TornadoWarrior_AUnitThatLeftAndCameBackIsNotTouched) {
     // A real card (Shipyard Skulker, 3 [M], no text): a play needs a card to
     // play (GameEngine::canAffordWith refuses an object with no card def), so a
     // def-less test unit could never come back from the bounce.
-    constexpr CardDefId kShipyardSkulker = 175;
     auto ally = addUnit(P1, kShipyardSkulker, 0, 0);
     o(warrior).card_counters["__played_from_facedown"] = 1;
     o(warrior).card_counters["__facedown_play_turn"] = state.turn.turn_number;
