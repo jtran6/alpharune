@@ -111,6 +111,17 @@ if(NOT RIFTBOUND_OPT_LEVEL STREQUAL "")
     message(STATUS "riftbound: every target is compiled with -O${RIFTBOUND_OPT_LEVEL}")
 endif()
 
+# Floating-point contraction off for every target. GCC's default is -ffp-contract=fast, which fuses
+# a*b+c into one FMA whenever the target has FMA. Ubuntu 26.04 (amd64v3 packages, the default on
+# GitHub's ubuntu-26.04 runner) makes g++ default to -march=x86-64-v3, so the same source then rounds
+# differently (Dirichlet blend in IsMctsSearch, libstdc++'s gamma_distribution, ...) and the
+# UCT/PUCT golden (tests/golden/ismcts_uct_puct_a812ed9b.txt, generated without FMA) moves in the last
+# digit. Search output must be identical across toolchains and -march levels, so no fusing.
+# Do not remove: the golden diverges at line 49 without it.
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-ffp-contract=off>")
+endif()
+
 option(RIFTBOUND_WARNINGS "Compile engine targets with -Wall -Wextra" ON)
 function(riftbound_enable_warnings)
     if(RIFTBOUND_WARNINGS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
