@@ -39,6 +39,18 @@ inline std::vector<GameObjectId> objectIdsFromRaw(It first, It last) {
     for (; first != last; ++first) ids.push_back(GameObjectId::fromRaw(*first));
     return ids;
 }
+/// A private look at a card of the controller's Main Deck ("look at the top N"):
+/// the knowledge tracker learns it, and a CardRevealedEvent says so to the
+/// event bus (the play server shows the cards looked at to that player).
+inline void lookAtDeckCard(CardContext& ctx, GameObjectId id) {
+    knowledge::shown(ctx.state, id, knowledge::only(ctx.controller));
+    if (!ctx.state.objectExists(id)) return;
+    const auto& obj = ctx.state.getObject(id);
+    ctx.events.emit(CardRevealedEvent{id, obj.card_def_id, obj.owner,
+                                      /*revealed_to_all=*/false, ctx.controller,
+                                      ZoneType::MainDeck});
+}
+
 inline std::vector<GameObjectId> objectIdsFromRaw(const std::vector<int32_t>& raw) {
     return objectIdsFromRaw(raw.begin(), raw.end());
 }

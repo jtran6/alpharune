@@ -122,7 +122,7 @@ public:
                     looked.push_back(deck[deck.size() - 1 - static_cast<std::size_t>(i)]);
                 std::vector<GameObjectId> kept;
                 for (auto id : looked) {
-                    knowledge::shown(ctx.state, id, knowledge::only(ctx.controller));
+                    lookAtDeckCard(ctx, id);
                     // "As you look at me" (Nocturne). A card that leaves is not drawn.
                     if (ctx.executor.seenOnTopOfDeck(ctx.controller, id)) kept.push_back(id);
                 }

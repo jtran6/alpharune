@@ -7,6 +7,10 @@
 /// does.
 
 #include "io/batch_report.h"
+#include "io/chain_frame.h"
+#include "io/legal_frame.h"
+#include "io/object_frame.h"
+#include "io/prompt_frame.h"
 #include "io/play_index_html.h"
 #include "io/play_server.h"
 #include "io/replay_writer.h"
@@ -15,6 +19,7 @@
 
 #include "agents/human_agent.h"
 #include "agents/random_agent.h"
+#include "core/prompt.h"
 #include "cards/card_registry.h"
 #include "engine/batch_runner.h"
 #include "rules/deck_validator.h"
@@ -1090,6 +1095,289 @@ bool contains(const std::vector<GameObjectId>& v, GameObjectId id) {
 }
 
 } // namespace
+
+TEST(PlayServerChainFrame, ListsTheChainBottomFirstWithOnlyWhatIsPublic) {
+    GameState s = editorState();
+    s.objects[GameObjectId::fromRaw(4)].card_def_id = 45;
+    s.objects[GameObjectId::fromRaw(1)].card_def_id = 598;
+    s.objects[GameObjectId::fromRaw(5)].card_def_id = 427;
+
+    ChainItem spell;
+    spell.id = ChainItemId::fromRaw(1);
+    spell.status = ChainItemStatus::Finalized;
+    spell.source = GameObjectId::fromRaw(4);
+    spell.controller = PlayerId::Player1;
+    spell.is_spell = true;
+    spell.targets = {GameObjectId::fromRaw(1), GameObjectId::fromRaw(2), GameObjectId::fromRaw(5)};
+    spell.chosen_objects = {GameObjectId::fromRaw(1)};
+    ChainItem trigger;
+    trigger.id = ChainItemId::fromRaw(2);
+    trigger.source = GameObjectId::fromRaw(5);
+    trigger.controller = PlayerId::Player1;
+    trigger.is_ability = true;
+    trigger.chosen_item = ChainItemId::fromRaw(1);
+    s.chain.items = {spell, trigger};
+    ChainItem activated;
+    activated.id = ChainItemId::fromRaw(3);
+    activated.source = GameObjectId::fromRaw(1);
+    activated.controller = PlayerId::Player2;
+    activated.is_ability = true;
+    activated.is_activated_ability = true;
+    s.chain.resuming = activated;
+
+    const json chain = chainFrameJson(cards().db, s);
+    ASSERT_EQ(chain.size(), 3u);
+    EXPECT_EQ(chain[0]["id"], 1);
+    EXPECT_EQ(chain[0]["name"], cards().db.get(45).name);
+    EXPECT_EQ(chain[0]["source"], 4);
+    EXPECT_EQ(chain[0]["controller"], "P1");
+    EXPECT_EQ(chain[0]["kind"], "spell");
+    EXPECT_EQ(chain[0]["status"], "finalized");
+    EXPECT_EQ(chain[0]["targets"], json::array({1}));   // not the facedown card, not the hand
+    EXPECT_FALSE(chain[0].contains("chosen_item"));
+
+    EXPECT_TRUE(chain[1]["name"].is_null());              // its card is in a hand
+    EXPECT_FALSE(chain[1].contains("source"));
+    EXPECT_EQ(chain[1]["kind"], "triggered_ability");
+    EXPECT_EQ(chain[1]["status"], "pending");
+    EXPECT_EQ(chain[1]["chosen_item"], 1);
+
+    EXPECT_EQ(chain[2]["name"], cards().db.get(598).name);
+    EXPECT_EQ(chain[2]["controller"], "P2");
+    EXPECT_EQ(chain[2]["kind"], "activated_ability");
+    EXPECT_EQ(chain[2]["status"], "resolving");
+    EXPECT_TRUE(chain[2]["targets"].empty());
+
+    EXPECT_TRUE(chainFrameJson(cards().db, GameState{}).empty());
+
+    // Its controller sees the card of an item whose card is still in its hand.
+    EXPECT_EQ(chainFrameJson(cards().db, s, true, false)[1]["name"], cards().db.get(427).name);
+    EXPECT_EQ(chainFrameJson(cards().db, s, true, false)[1]["source"], 5);
+    EXPECT_TRUE(chainFrameJson(cards().db, s, false, true)[1]["name"].is_null());
+
+    // An item set aside to make its choices again while it resolves is listed once.
+    activated.id = ChainItemId::fromRaw(2);
+    s.chain.resuming = activated;
+    const json once = chainFrameJson(cards().db, s);
+    ASSERT_EQ(once.size(), 2u);
+    EXPECT_EQ(once[1]["id"], 2);
+    EXPECT_EQ(once[1]["status"], "pending");
+}
+
+TEST(PlayServerPromptFrame, NamesTheKindTheChainItemAndTheAskingObject) {
+    GameState s = editorState();
+    s.objects[GameObjectId::fromRaw(4)].card_def_id = 213;
+    Prompt target;
+    target.kind = PromptKind::TargetFirst;
+    target.chain_item = ChainItemId::fromRaw(7);
+    target.source = GameObjectId::fromRaw(4);
+    target.is_spell = true;
+    target.at_finalization = true;
+    target.decider = PlayerId::Player1;
+    const json info = promptFrameJson(cards().db, s, target);
+    EXPECT_EQ(info["kind"], "first target");
+    EXPECT_EQ(info["chain_item"], 7);
+    EXPECT_EQ(info["source"], 4);
+    EXPECT_EQ(info["source_name"], cards().db.get(213).name);
+    EXPECT_EQ(info["is_spell"], true);
+    EXPECT_EQ(info["at_finalization"], true);
+
+    Prompt priority;
+    priority.kind = PromptKind::ChainPriority;
+    const json bare = promptFrameJson(cards().db, s, priority);
+    EXPECT_EQ(bare["kind"], "priority");
+    EXPECT_FALSE(bare.contains("chain_item"));
+    EXPECT_FALSE(bare.contains("source"));
+    EXPECT_FALSE(bare.contains("source_name"));
+
+    // A card of Player1's hand is named for Player1 only.
+    s.objects[GameObjectId::fromRaw(5)].card_def_id = 213;
+    target.source = GameObjectId::fromRaw(5);
+    EXPECT_EQ(promptFrameJson(cards().db, s, target)["source_name"], cards().db.get(213).name);
+    target.decider = PlayerId::Player2;
+    const json hidden = promptFrameJson(cards().db, s, target);
+    EXPECT_EQ(hidden["source"], 5);
+    EXPECT_FALSE(hidden.contains("source_name"));
+}
+
+TEST(PlayServerLegalFrame, AnOptionListsTheTargetsItCarries) {
+    GameState s = editorState();
+    s.objects[GameObjectId::fromRaw(4)].card_def_id = 45;
+    Intent aimed;
+    aimed.type = IntentType::PlayActionCard;
+    aimed.player = PlayerId::Player1;
+    aimed.card = GameObjectId::fromRaw(4);
+    aimed.targets = {GameObjectId::fromRaw(1), GameObjectId::fromRaw(5)};
+    Intent plain = aimed;
+    plain.targets.clear();
+    const StateRenderer renderer(cards().db);
+    const json legal = legalActionsJson(cards().db, renderer, s, {aimed, plain});
+    ASSERT_EQ(legal.size(), 2u);
+    EXPECT_EQ(legal[0]["card_object_id"], 4);
+    EXPECT_EQ(legal[0]["targets"], json::array({1, 5}));
+    EXPECT_FALSE(legal[1].contains("targets"));
+}
+
+TEST(PlayServerLegalFrame, AMovePlayOrHideNamesWhereItGoesAndAMoveItsUnits) {
+    GameState s = editorState();
+    s.objects[GameObjectId::fromRaw(1)].card_def_id = 598;
+    s.objects[GameObjectId::fromRaw(5)].card_def_id = 598;
+    BattlefieldState second;
+    second.id = BattlefieldId::fromRaw(1);
+    s.battlefields.push_back(second);
+    Intent gank;
+    gank.type = IntentType::StandardMove;
+    gank.player = PlayerId::Player2;
+    gank.units_to_move = {GameObjectId::fromRaw(1)};
+    gank.move_destination = BattlefieldLocation{BattlefieldId::fromRaw(1)};
+    Intent home = gank;
+    home.move_destination = BaseLocation{PlayerId::Player2};
+    Intent play;
+    play.type = IntentType::PlayCard;
+    play.player = PlayerId::Player1;
+    play.card = GameObjectId::fromRaw(5);
+    play.play_location = BattlefieldLocation{BattlefieldId::fromRaw(0)};
+    Intent hide;
+    hide.type = IntentType::HideCard;
+    hide.player = PlayerId::Player1;
+    hide.card = GameObjectId::fromRaw(5);
+    hide.chosen_battlefield = BattlefieldId::fromRaw(1);
+    Intent pass;
+    pass.type = IntentType::EndTurn;
+    pass.player = PlayerId::Player1;
+    const StateRenderer renderer(cards().db);
+    const json legal = legalActionsJson(cards().db, renderer, s, {gank, home, play, hide, pass});
+    EXPECT_EQ(legal[0]["units"], json::array({1}));
+    EXPECT_EQ(legal[0]["destination"], 1);
+    EXPECT_EQ(legal[1]["destination"], "base");
+    EXPECT_EQ(legal[2]["destination"], 0);
+    EXPECT_FALSE(legal[2].contains("units"));
+    EXPECT_EQ(legal[3]["destination"], 1);
+    EXPECT_FALSE(legal[4].contains("destination"));
+}
+
+TEST(PlayServerLegalFrame, AnAbilityOptionNamesWhichAbilityOfItsSource) {
+    GameState s = editorState();
+    Intent second;
+    second.type = IntentType::ActivateAbility;
+    second.player = PlayerId::Player1;
+    second.ability_source = GameObjectId::fromRaw(4);
+    second.ability_index = 1;
+    Intent granted = second;
+    granted.ability_index = 0;
+    granted.granted_ability_def = 45;
+    const StateRenderer renderer(cards().db);
+    const json legal = legalActionsJson(cards().db, renderer, s, {second, granted});
+    ASSERT_EQ(legal.size(), 2u);
+    EXPECT_EQ(legal[0]["ability_source"], 4);
+    EXPECT_EQ(legal[0]["ability_index"], 1);
+    EXPECT_FALSE(legal[0].contains("ability_card"));
+    EXPECT_EQ(legal[1]["ability_index"], 0);
+    EXPECT_EQ(legal[1]["ability_card"], cards().db.get(45).name);
+    EXPECT_FALSE(legal[0].contains("equip"));
+}
+
+TEST(PlayServerLegalFrame, AnEquipIsFlaggedOnlyForAnUnattachedGearWithEquip) {
+    GameState s = editorState();
+    auto& dirk = s.objects[GameObjectId::fromRaw(3)];
+    dirk.card_def_id = 332;   // Serrated Dirk: [Equip]
+    dirk.card_type = CardType::Gear;
+    Intent equip;
+    equip.type = IntentType::ActivateAbility;
+    equip.player = PlayerId::Player2;
+    equip.ability_source = GameObjectId::fromRaw(3);
+    equip.targets = {GameObjectId::fromRaw(1)};
+    const StateRenderer renderer(cards().db);
+    EXPECT_FALSE(legalActionsJson(cards().db, renderer, s, {equip})[0].contains("equip"));
+    dirk.attached_to.reset();
+    EXPECT_EQ(legalActionsJson(cards().db, renderer, s, {equip})[0]["equip"], true);
+    Intent untargeted = equip;
+    untargeted.targets.clear();
+    EXPECT_FALSE(legalActionsJson(cards().db, renderer, s, {untargeted})[0].contains("equip"));
+}
+
+TEST(PlayServerZonesFrame, EachPlayerShowsTheLegendInItsLegendZone) {
+    LiveGame game;
+    Client c;
+    ASSERT_TRUE(c.connect(game.port()));
+    json d1 = c.nextDecision("P1");
+    ASSERT_FALSE(d1.is_null());
+    for (const char* seat : {"P1", "P2"}) {
+        const json& legend = d1["zones"][seat]["legend"];
+        ASSERT_TRUE(legend.is_object()) << seat;
+        EXPECT_TRUE(legend["id"].is_number_integer());
+        EXPECT_FALSE(legend["name"].get<std::string>().empty());
+        EXPECT_TRUE(legend["exhausted"].is_boolean());
+    }
+}
+
+TEST(PlayServerZonesFrame, AGearNamesTheUnitItIsAttachedTo) {
+    GameState s = editorState();
+    s.objects[GameObjectId::fromRaw(1)].card_def_id = 598;
+    s.objects[GameObjectId::fromRaw(3)].card_def_id = 332;
+    EXPECT_EQ(objectFrameJson(cards().db, s, GameObjectId::fromRaw(3))["attached_to"], 1);
+    EXPECT_TRUE(objectFrameJson(cards().db, s, GameObjectId::fromRaw(1))["attached_to"].is_null());
+    s.objects[GameObjectId::fromRaw(3)].attached_to.reset();
+    EXPECT_TRUE(objectFrameJson(cards().db, s, GameObjectId::fromRaw(3))["attached_to"].is_null());
+}
+
+TEST(PlayServerZonesFrame, AnObjectCarriesItsKeywordsBuffsStunAndEmpower) {
+    GameState s = editorState();
+    auto& unit = s.objects[GameObjectId::fromRaw(1)];
+    unit.card_def_id = 598;
+    const json plain = objectFrameJson(cards().db, s, GameObjectId::fromRaw(1));
+    EXPECT_EQ(plain["buffs"], 0);
+    EXPECT_EQ(plain["stunned"], false);
+    EXPECT_EQ(plain["empowered"], 0);
+    unit.keywords.reset();
+    unit.aura_keywords.reset();
+    unit.keywords.set(Keyword::Ganking);
+    unit.aura_keywords.set(Keyword::Tank);
+    unit.buff_count = 1;
+    unit.is_stunned = true;
+    unit.empowered = 1;
+    const json frame = objectFrameJson(cards().db, s, GameObjectId::fromRaw(1));
+    EXPECT_EQ(frame["keywords"], json::array({"Ganking", "Tank"}));
+    EXPECT_EQ(frame["buffs"], 1);
+    EXPECT_EQ(frame["stunned"], true);
+    EXPECT_EQ(frame["empowered"], 1);
+}
+
+TEST(PlayServerZonesFrame, AFacedownCardIsListedAtItsBattlefieldNamedOnlyToWhoMaySeeIt) {
+    GameState s = editorState();
+    s.objects[GameObjectId::fromRaw(2)].card_def_id = 45;
+    const json shown = battlefieldsFrameJson(cards().db, s, true, false);
+    ASSERT_EQ(shown.size(), 1u);
+    ASSERT_EQ(shown[0]["facedown"].size(), 1u);
+    const json& card = shown[0]["facedown"][0];
+    EXPECT_EQ(card["id"], 2);
+    EXPECT_EQ(card["name"], "Defy");
+    EXPECT_EQ(card["controller"], "P1");
+    EXPECT_EQ(card["facedown"], true);
+    for (const auto& unit : shown[0]["units"]) EXPECT_NE(unit["id"], 2);
+
+    const json withheld = battlefieldsFrameJson(cards().db, s, false, true)[0]["facedown"][0];
+    EXPECT_EQ(withheld["id"], 2);
+    EXPECT_TRUE(withheld["name"].is_null());
+    EXPECT_EQ(withheld["controller"], "P1");
+    EXPECT_EQ(withheld["facedown"], true);
+    EXPECT_FALSE(withheld.contains("might"));
+}
+
+TEST(PlayServerPromptFrame, ADecisionFrameCarriesItsQuestionForTheSeatAsked) {
+    LiveGame game;
+    Client c;
+    ASSERT_TRUE(c.connect(game.port()));
+    json d1 = c.nextDecision("P1");
+    ASSERT_FALSE(d1.is_null());
+    ASSERT_TRUE(d1.contains("prompt_info"));
+    EXPECT_TRUE(d1["prompt_info"]["kind"].is_string());
+    EXPECT_NE(d1["prompt_info"]["kind"], "unspecified");
+    for (const auto& a : d1["legal"]) {
+        if (a["type"].get<std::string>().find("MakeChoice") == std::string::npos) continue;
+        EXPECT_TRUE(a["chosen_objects"].is_array());
+    }
+}
 
 TEST(StateEditorReviewFix, MovingAFacedownCardTakesItOffTheBattlefield) {
     GameState s = editorState();

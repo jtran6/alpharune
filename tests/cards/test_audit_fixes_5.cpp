@@ -7,6 +7,8 @@
 
 #include "tests/cards/card_test_fixture.h"
 
+#include <set>
+
 using namespace riftbound;
 using namespace riftbound::test;
 
@@ -457,6 +459,32 @@ TEST_F(AuditFix5Test, IvernNurturer_DraftsUnitOnPlay) {
     EXPECT_TRUE(inDeck(P1, rest_a));
     // The 4th card (never peeked) is still in the deck.
     EXPECT_TRUE(inDeck(P1, bottom));
+}
+
+// The look is announced: each of the three cards is shown to its controller
+// alone through a CardRevealedEvent from the Main Deck (lookAtDeckCard), which
+// is what the play server forwards to that player as `looked_batch`.
+TEST_F(AuditFix5Test, IvernNurturer_LookEmitsAPrivateRevealPerCard) {
+    EffectExecutor exec(state, events, card_db);
+    auto ivern = addUnit(P1, kIvernNurturer, 4);
+    auto bottom = addToDeck(P1, kInvalidId);
+    auto a = addToDeck(P1, kMeditation);
+    auto b = addToDeck(P1, kYone);
+    auto c = addToDeck(P1, kYone);
+
+    std::set<GameObjectId> looked;
+    auto conn = events.on_card_revealed.connect([&](const CardRevealedEvent& e) {
+        if (e.source_zone != ZoneType::MainDeck || e.revealed_to_all) return;
+        EXPECT_EQ(e.revealed_to, P1);
+        EXPECT_EQ(e.owner, P1);
+        looked.insert(e.card);
+    });
+    driveResumableTrigger(kIvernNurturer, P1, ivern, &AuditFix5Test::pickYes, exec,
+                          TriggerType::WhenIHold);
+    conn.disconnect();
+
+    EXPECT_EQ(looked, (std::set<GameObjectId>{a, b, c}));
+    EXPECT_EQ(looked.count(bottom), 0u) << "the fourth card is not looked at";
 }
 
 // Decline branch: reveal nothing, all 3 recycled, hand unchanged.

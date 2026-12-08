@@ -198,6 +198,16 @@ public:
     /// it preceded; this retires it so it cannot head a later one.
     void notifyDecisionMade();
 
+    /// Call on the engine thread for every CardRevealedEvent. A card of a
+    /// hand revealed to a player who does not own it (Sabotage, Scuttle
+    /// Crab: "they reveal their hand", CR 425.1) joins that player's current
+    /// reveal batch, sent in their frames as `revealed_hand`
+    /// ({seq, cards}). The batch closes at the next decision made: the
+    /// next reveal starts a new one with the next seq. A private look at a
+    /// seat's own Main Deck ("look at the top N", Predict) is batched the
+    /// same way, as `looked_batch`.
+    void notifyCardRevealed(const CardRevealedEvent& e);
+
     /// Call once the engine thread has finished the game: from then on
     /// GameState is stable. Sends the terminal frame.
     void notifyGameFinished();

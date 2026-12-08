@@ -27,7 +27,7 @@ public:
         // has been chosen: doing it while that prompt is still out takes the
         // cards back before the decision is answered.
         for (auto id : top)
-            knowledge::shown(ctx.state, id, knowledge::only(ctx.controller));
+            lookAtDeckCard(ctx, id);
         std::vector<GameObjectId> ok;
         for (auto id : top) {
             auto def = ctx.state.getObject(id).card_def_id;

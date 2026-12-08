@@ -1132,6 +1132,10 @@ int main(int argc, char* argv[]) {
                          "log are not sent to the browser.\n\n";
         }
 
+        events.on_card_revealed.connect([s = server.get()](const CardRevealedEvent& e) {
+            s->notifyCardRevealed(e);
+        });
+
         // Stream engine log events into the UI log panel. (The server
         // drops them when it is withholding hidden information.)
         if (debug_mode || trace_mode) {
