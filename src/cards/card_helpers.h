@@ -39,16 +39,23 @@ inline std::vector<GameObjectId> objectIdsFromRaw(It first, It last) {
     for (; first != last; ++first) ids.push_back(GameObjectId::fromRaw(*first));
     return ids;
 }
-/// A private look at a card of the controller's Main Deck ("look at the top N"):
-/// the knowledge tracker learns it, and a CardRevealedEvent says so to the
-/// event bus (the play server shows the cards looked at to that player).
+/// A private look at a card of the controller's Main Deck ("look at the top
+/// N"): the knowledge tracker learns it (`knowledge::shown`, exactly as a card
+/// file did before this helper), and a CardLookedAtEvent tells a front end.
+/// Looking is not revealing (CR 425.2.b): no CardRevealedEvent, so no "as I'm
+/// revealed" trigger or replacement (Undertitan, Nocturne) sees it. The event
+/// is emitted only for a card the look newly shows to the controller, so an
+/// effect that records its look again when it resumes after a decision does
+/// not announce it twice; and only while something listens, so a game nobody
+/// watches (search, self-play) pays nothing for it.
 inline void lookAtDeckCard(CardContext& ctx, GameObjectId id) {
+    const bool announce = !ctx.events.on_card_looked_at.empty() &&
+                          ctx.state.objectExists(id) &&
+                          !knowledge::identityVisible(ctx.state, id, ctx.controller);
     knowledge::shown(ctx.state, id, knowledge::only(ctx.controller));
-    if (!ctx.state.objectExists(id)) return;
+    if (!announce) return;
     const auto& obj = ctx.state.getObject(id);
-    ctx.events.emit(CardRevealedEvent{id, obj.card_def_id, obj.owner,
-                                      /*revealed_to_all=*/false, ctx.controller,
-                                      ZoneType::MainDeck});
+    ctx.events.emit(CardLookedAtEvent{id, obj.card_def_id, obj.owner, ctx.controller});
 }
 
 inline std::vector<GameObjectId> objectIdsFromRaw(const std::vector<int32_t>& raw) {

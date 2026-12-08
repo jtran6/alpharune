@@ -196,17 +196,31 @@ public:
     /// Call on the engine thread after every agent decision (from the
     /// engine's `on_decision`). A `*_PROMPT` line belongs to the decision
     /// it preceded; this retires it so it cannot head a later one.
-    void notifyDecisionMade();
+    /// `decider` (the chosen Intent's player) ends that player's reveal and
+    /// look batches whose effect has finished (see notifyChainItemResolved);
+    /// `None` ends every such batch.
+    void notifyDecisionMade(PlayerId decider = PlayerId::None);
+
+    /// Call on the engine thread for every ChainItemResolvedEvent: the
+    /// effect that showed the cards of the current reveal and look batches
+    /// is over (CR 425.1.a.3), so each is sent until its player's next
+    /// decision has been made, then dropped.
+    void notifyChainItemResolved();
 
     /// Call on the engine thread for every CardRevealedEvent. A card of a
     /// hand revealed to a player who does not own it (Sabotage, Scuttle
     /// Crab: "they reveal their hand", CR 425.1) joins that player's current
-    /// reveal batch, sent in their frames as `revealed_hand`
-    /// ({seq, cards}). The batch closes at the next decision made: the
-    /// next reveal starts a new one with the next seq. A private look at a
-    /// seat's own Main Deck ("look at the top N", Predict) is batched the
-    /// same way, as `looked_batch`.
+    /// reveal batch, sent in that player's frames only as `revealed_hand`
+    /// ({seq, cards}). The batch takes cards until the next decision is
+    /// made: the next reveal starts a new one with the next seq. A Main Deck
+    /// card revealed to its owner alone (Predict) joins the owner's look
+    /// batch (`looked_batch`).
     void notifyCardRevealed(const CardRevealedEvent& e);
+
+    /// Call on the engine thread for every CardLookedAtEvent: the card
+    /// joins its looker's look batch, sent as `looked_batch` in that
+    /// player's frames only, batched as above.
+    void notifyCardLookedAt(const CardLookedAtEvent& e);
 
     /// Call once the engine thread has finished the game: from then on
     /// GameState is stable. Sends the terminal frame.

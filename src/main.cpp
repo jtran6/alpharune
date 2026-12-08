@@ -1115,7 +1115,7 @@ int main(int argc, char* argv[]) {
                                  const Intent& chosen) {
             if (prev) prev(st, actions, chosen);
             s->awaitSpectatorStep(actions, chosen);
-            s->notifyDecisionMade();
+            s->notifyDecisionMade(chosen.player);
         };
 
         if (!p1_human) {
@@ -1135,6 +1135,11 @@ int main(int argc, char* argv[]) {
         events.on_card_revealed.connect([s = server.get()](const CardRevealedEvent& e) {
             s->notifyCardRevealed(e);
         });
+        events.on_card_looked_at.connect([s = server.get()](const CardLookedAtEvent& e) {
+            s->notifyCardLookedAt(e);
+        });
+        events.on_chain_item_resolved.connect(
+            [s = server.get()](const ChainItemResolvedEvent&) { s->notifyChainItemResolved(); });
 
         // Stream engine log events into the UI log panel. (The server
         // drops them when it is withholding hidden information.)

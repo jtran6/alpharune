@@ -20,8 +20,13 @@ struct Intent;
 /// (`targets`, in slot order; a play or activation offered once per target
 /// set), the units a Standard Move moves (`units`) and where a move, a play
 /// or a hide goes (`destination`: a battlefield id, or `"base"` for the
-/// player's base), each only when there is one.
+/// player's base), each only when there is one. An object in `targets` or
+/// `chosen_objects` that the frame's viewer may not identify
+/// (`knowledge::identityVisible`; viewers as for chainFrameJson) is `null`
+/// in its slot.
 nlohmann::json legalActionsJson(const CardDB& db, const StateRenderer& renderer,
-                                const GameState& state, const std::vector<Intent>& actions);
+                                const GameState& state, const std::vector<Intent>& actions,
+                                bool viewer_p1 = false, bool viewer_p2 = false,
+                                bool reveal_all = false);
 
 } // namespace riftbound

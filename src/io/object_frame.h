@@ -24,10 +24,18 @@ nlohmann::json objectFrameJson(const CardDB& db, const GameState& state, GameObj
 /// The `battlefields` array: per battlefield its `id`, `name`, `controller`,
 /// `contributed_by`, `is_token`, `units` (objects as above) and `facedown`:
 /// the cards hidden there (CR 811), each with `"facedown": true`. A hidden
-/// card's identity is sent only when its controller's hand is shown
-/// (`show_p1` / `show_p2`, as for `zones.*.hand`): otherwise it is `id`,
-/// `controller`, `owner`, `facedown` and a `null` `name`.
+/// card is sent as an object only if the frame's viewer may identify it
+/// (`knowledge::identityVisible`; viewers as for chainFrameJson): otherwise
+/// it is `controller`, `owner`, `facedown` and a `null` `name`, with no `id`,
+/// since the object kept the id it had in the hand it was hidden from.
 nlohmann::json battlefieldsFrameJson(const CardDB& db, const GameState& state,
-                                     bool show_p1, bool show_p2);
+                                     bool viewer_p1, bool viewer_p2,
+                                     bool reveal_all = false);
+
+/// `looked_at`: the cards of `seat`'s Main Deck it is looking at, as objects:
+/// the ones an effect took out and holds, then the run of cards from the top
+/// whose identity it knows (`knowledge::identityVisible`), stopping at the
+/// first it does not.
+nlohmann::json lookedAtJson(const CardDB& db, const GameState& state, PlayerId seat);
 
 } // namespace riftbound

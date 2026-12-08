@@ -192,10 +192,12 @@ Player2) is parked in `selectAction` waiting for input.
   `GameObject::hasKeyword`, e.g. `["Ganking", "Tank"]`), `buffs`, its
   Buff counters (CR 427), `stunned` (CR 151) and `empowered`, its number
   of Empowered statuses (CR 442). `battlefields[].facedown` lists the cards hidden at that
-  battlefield (CR 811), each with `"facedown": true`; a card is named,
-  with every field of an object, only where its controller's hand would
-  be shown (see Hidden information), otherwise it is `id`, `controller`,
-  `owner` and a `null` `name`. Built by `battlefieldsFrameJson`
+  battlefield (CR 811), each with `"facedown": true`; a card is sent as
+  an object, with its `id` and name, only if the frame's viewer may
+  identify it (see *Whose view a frame is*), otherwise it is
+  `controller`, `owner` and a `null` `name`, with **no `id`**: a card
+  keeps its object id when it is hidden, so the id would tie it to a hand
+  the viewer was shown or to an earlier frame. Built by `battlefieldsFrameJson`
   (`src/io/object_frame.h`). `legend` is the object in
   that player's Legend Zone (its id is the `ability_source` of the
   legend's abilities), `null` when the zone is empty.
@@ -212,9 +214,14 @@ Player2) is parked in `selectAction` waiting for input.
   are drawn, mulliganed, hidden or looked at, and carry no marker of
   who may see them, so none are forwarded. (The HTML replay on disk
   still has the full trace.)
+* **Whose view a frame is.** A seat-bound frame is its seat's. A Shared
+  frame is the one human seat's, in hot-seat play the deciding player's
+  (the seat whose hand it shows). A spectator frame is nobody's. Where a
+  field below names an object only "if the viewer may identify it", that
+  is `knowledge::identityVisible` for that seat: a public object, its own
+  hand and facedown cards, and a hidden card it was shown and can still
+  follow. With god mode, `--show-hand` or no human seat, everything is.
 * `chain` lists the chain bottom first (the last entry resolves next),
-  an item whose card is in a hand, a deck or facedown named (`name`,
-  `source`) only where that card's controller's hand is shown,
   then the item being resolved, if any, with `status` `"resolving"`
   (listed once, where it stands, while it is also on the chain to make its
   choices again);
@@ -223,42 +230,58 @@ Player2) is parked in `selectAction` waiting for input.
   `source` is the object id of the spell, or of the permanent whose
   ability it is. `targets` lists the objects the item chose that are on
   the board face up (ids as in `zones` / `battlefields`), and
-  `chosen_item` the chain item a counter chose (its `id`). An ability
-  whose card is in a hand, a deck or facedown has `name: null` and no
-  `source`. The chain is the same for every audience. Built by
-  `chainFrameJson` (`src/io/chain_frame.h`).
+  `chosen_item` the chain item a counter chose (its `id`). An item is
+  named (`name`, `source`) only if the viewer may identify its source: a
+  spell asking its choices from a hand, or the ability of a facedown
+  card, is named to its controller only, and an item whose source no
+  longer exists is not named; otherwise `name` is `null` and there is no
+  `source`. So the chain differs between audiences only in those names.
+  Built by `chainFrameJson` (`src/io/chain_frame.h`).
 * `prompt_info` (decision frames, for the seat being asked) says what the
   decision asks: `kind` is the engine's `PromptKind` in words
   (`toString(PromptKind)`: `"main phase action"`, `"priority"`,
   `"target"`, `"first target"`, `"second target"`, `"may"`, ...);
   `chain_item` is the `id` of the chain item being finalized or resolved
   and `source` the object whose rule asks, with its card name in
-  `source_name`, when there are any. A spell's target is asked before the
+  `source_name`, when there are any and the decider may identify that
+  object. A spell's target is asked before the
   spell is paid for and put on the chain (CR 355 -> 356): `chain_item` is
   then absent and the spell is only the `source`. A
   `MakeChoice` entry of `legal` carries `chosen_objects` (the object ids
   that answer names, empty for "None" / "No more targets") and
-  `chosen_value` when the answer is a number. Built by `promptFrameJson`
+  `chosen_value` when the answer is a number. In `chosen_objects` and in
+  `legal[].targets`, an object the viewer may not identify is `null`, in
+  its slot. Built by `promptFrameJson`
   (`src/io/prompt_frame.h`).
 * `revealed_hand` (`{"seq": n, "cards": [objects]}`): the cards of an
-  opponent's hand revealed to this frame's seat (Sabotage, Scuttle Crab:
-  "they reveal their hand", CR 425.1). Reveals between two decisions form
-  one batch; the next reveal after a decision starts a new batch with the
-  next `seq`, so a client shows a batch once by remembering the last `seq`
-  it showed. The last batch stays on later frames. Built by
-  `PlayServer::notifyCardRevealed`, which `main.cpp` connects to
-  `on_card_revealed`.
-* `looked_batch` (same shape): the cards of the seat's own Main Deck it
-  looked at privately ("look at the top N": Trifarian Captain, Ivern,
-  Fate Weaver...), batched the same way. A card effect announces such a
-  look with `lookAtDeckCard` (`src/cards/card_helpers.h`), which records
-  it in the knowledge tracker and emits a `CardRevealedEvent` from the
-  Main Deck to its controller alone. It is sent even when the look offers
-  no choice (no eligible card), so the player still sees what was looked at.
-* `looked_at` (decision frames, for the seat being asked): the cards of
-  its Main Deck it is looking at while it decides, the ones an effect took
-  out and holds first, then the run of cards from the top whose identity
-  it knows, as objects. Absent when there are none.
+  opponent's hand revealed to the player whose view the frame is
+  (Sabotage, Scuttle Crab: "they reveal their hand", CR 425.1); never in
+  a spectator frame, nor in a Shared frame while the other player
+  decides. Reveals between two decisions form one batch; the next reveal
+  after a decision starts a new batch with the next `seq`, so a client
+  shows a batch once by remembering the last `seq` it showed. A batch
+  ends with the effect that revealed it (CR 425.1.a.3): once that chain
+  item has resolved, the batch is sent until its player's next decision
+  has been made, then no more. Built by `PlayServer::notifyCardRevealed`
+  (`main.cpp` connects it to `on_card_revealed`, and
+  `notifyChainItemResolved` to `on_chain_item_resolved`).
+* `looked_batch` (same shape, same routing and lifetime): the cards of
+  the player's own Main Deck it looked at privately ("look at the top N":
+  Trifarian Captain, Ivern, Fate Weaver...; Predict). A card effect
+  announces such a look with `lookAtDeckCard` (`src/cards/card_helpers.h`):
+  it records the look in the knowledge tracker and emits a
+  `CardLookedAtEvent`, not a reveal (CR 425.2.b: nothing triggers on it),
+  once per card the look newly shows (an effect that resumes after a
+  decision does not announce its cards again). It is sent even when the
+  look offers no choice (no eligible card), so the player still sees what
+  was looked at. Built by `PlayServer::notifyCardLookedAt`.
+* `looked_at` (decision frames, for the seat being asked, on a card's own
+  question only: `prompt_info.kind` from `"may"` on, not on a main phase,
+  priority or focus decision): the cards of its Main Deck it is looking
+  at, the ones an effect took out and holds first, then the run of cards
+  from the top whose identity it knows, stopping at the first it does
+  not, as objects. Absent when there are none. Built by `lookedAtJson`
+  (`src/io/object_frame.h`).
 * `battlefields[].name` is disambiguated when both players brought the
   same battlefield. `controller` / `contributed_by` are `"P1"`, `"P2"`
   or `"none"`.

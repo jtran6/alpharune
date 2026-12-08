@@ -22,6 +22,7 @@
 #include "core/prompt.h"
 #include "cards/card_registry.h"
 #include "engine/batch_runner.h"
+#include "engine/knowledge_tracker.h"
 #include "rules/deck_validator.h"
 
 #include <gtest/gtest.h>
@@ -1022,6 +1023,147 @@ TEST(PlayServerSeats, Pin_HotSeatSharesOneStream) {
     EXPECT_FALSE(fa.contains("your_seat"));
 }
 
+// ─── Cards shown to one player (PR #73 review, B2 / B3) ─────────────────────
+
+namespace {
+
+/// What was shown to whom: a card of each player revealed to the other (as
+/// from a hand: the server does not look where the card is), and the top card
+/// of each player's deck looked at by its owner.
+struct Shown {
+    int revealed_to_p1 = -1, revealed_to_p2 = -1;   // object ids
+    int looked_by_p1 = -1, looked_by_p2 = -1;
+};
+
+/// Waits for the first decision (decks are in place by then), then tells the
+/// server about four cards, as the engine's events would, while the engine is
+/// parked.
+Shown showCards(SeatedGame& game, Client& probe) {
+    probe.send({{"type", "request_state"}});
+    const json f = probe.readUntil([](const json& m) {
+        return m["type"] == "decision" && m["zones"]["P1"]["main_deck_count"].get<int>() > 1 &&
+               m["zones"]["P2"]["main_deck_count"].get<int>() > 1;
+    });
+    EXPECT_FALSE(f.is_null());
+    Shown shown;
+    std::lock_guard<std::mutex> lock(game.server->stateMutex());
+    const GameState& st = game.engine.state();
+    auto top = [&](PlayerId p) { return st.player(p).main_deck.back(); };
+    auto first = [&](PlayerId p) { return st.player(p).main_deck.front(); };
+    auto def = [&](GameObjectId id) { return st.getObject(id).card_def_id; };
+    const GameObjectId h1 = first(PlayerId::Player1), h2 = first(PlayerId::Player2);
+    const GameObjectId d1 = top(PlayerId::Player1), d2 = top(PlayerId::Player2);
+    game.server->notifyCardRevealed(CardRevealedEvent{h2, def(h2), PlayerId::Player2, false,
+                                                      PlayerId::Player1, ZoneType::Hand});
+    game.server->notifyCardRevealed(CardRevealedEvent{h1, def(h1), PlayerId::Player1, false,
+                                                      PlayerId::Player2, ZoneType::Hand});
+    game.server->notifyCardLookedAt(CardLookedAtEvent{d1, def(d1), PlayerId::Player1,
+                                                      PlayerId::Player1});
+    game.server->notifyCardLookedAt(CardLookedAtEvent{d2, def(d2), PlayerId::Player2,
+                                                      PlayerId::Player2});
+    shown.revealed_to_p1 = static_cast<int>(h2.raw());
+    shown.revealed_to_p2 = static_cast<int>(h1.raw());
+    shown.looked_by_p1 = static_cast<int>(d1.raw());
+    shown.looked_by_p2 = static_cast<int>(d2.raw());
+    return shown;
+}
+
+/// The ids a frame's `revealed_hand` / `looked_batch` carry (-1 when absent).
+int shownId(const json& f, const char* field) {
+    if (!f.contains(field)) return -1;
+    const json& cards = f[field]["cards"];
+    EXPECT_EQ(cards.size(), 1u) << field;
+    return cards.empty() ? -1 : cards[0]["id"].get<int>();
+}
+
+/// The frame each client is sent for the state as it is now: drops what is
+/// already queued, asks for the state, reads one frame per client.
+std::vector<json> framesNow(std::vector<Client*> clients) {
+    for (Client* c : clients) while (c->read(100ms)) {}
+    clients.front()->send({{"type", "request_state"}});
+    std::vector<json> frames;
+    for (Client* c : clients) frames.push_back(c->nextFrame());
+    return frames;
+}
+
+}  // namespace
+
+// B2: seat-bound, each seat is sent what it was shown and nothing else; a
+// spectator, nothing.
+TEST(PlayServerSeats, ShownCardsGoToTheSeatThatSawThemOnly) {
+    SeatedGame game;
+    SeatClient p1, p2, watcher;
+    ASSERT_TRUE(p1.join(game.port(), "P1")["ok"].get<bool>());
+    ASSERT_TRUE(p2.join(game.port(), "P2")["ok"].get<bool>());
+    watcher.join(game.port(), "");
+    const Shown shown = showCards(game, p1.c);
+    const auto now = framesNow({&p1.c, &p2.c, &watcher.c});
+    const json &f1 = now[0], &f2 = now[1], &fw = now[2];
+    ASSERT_FALSE(f1.is_null());
+    ASSERT_FALSE(f2.is_null());
+    ASSERT_FALSE(fw.is_null());
+    EXPECT_EQ(shownId(f1, "revealed_hand"), shown.revealed_to_p1);
+    EXPECT_EQ(shownId(f1, "looked_batch"), shown.looked_by_p1);
+    EXPECT_EQ(shownId(f2, "revealed_hand"), shown.revealed_to_p2);
+    EXPECT_EQ(shownId(f2, "looked_batch"), shown.looked_by_p2);
+    EXPECT_FALSE(fw.contains("revealed_hand"));
+    EXPECT_FALSE(fw.contains("looked_batch"));
+    EXPECT_FALSE(fw.contains("looked_at"));
+
+    // B3: once the effect that showed them is over, each batch is dropped
+    // after its own player's next decision, not the other player's.
+    game.server->notifyChainItemResolved();
+    game.server->notifyDecisionMade(PlayerId::Player2);
+    const auto later = framesNow({&p1.c, &p2.c});
+    const json &g1 = later[0], &g2 = later[1];
+    EXPECT_EQ(shownId(g1, "revealed_hand"), shown.revealed_to_p1) << "P1 has not decided yet";
+    EXPECT_FALSE(g2.contains("revealed_hand"));
+    EXPECT_FALSE(g2.contains("looked_batch"));
+    game.server->notifyDecisionMade(PlayerId::Player1);
+    const json h1 = framesNow({&p1.c})[0];
+    EXPECT_FALSE(h1.contains("revealed_hand"));
+    EXPECT_FALSE(h1.contains("looked_batch"));
+}
+
+// B2: hot seat (one shared stream), a frame carries only what the player who
+// is deciding was shown.
+TEST(PlayServerSeats, HotSeatFramesCarryOnlyWhatTheDecidingPlayerWasShown) {
+    SeatedGame game(/*seat_bound=*/false);
+    Client c;
+    ASSERT_TRUE(c.connect(game.port()));
+    const Shown shown = showCards(game, c);
+    const json f = framesNow({&c})[0];
+    ASSERT_FALSE(f.is_null());
+    ASSERT_EQ(f["type"], "decision");
+    const bool p1_asked = f["player"] == "P1";
+    EXPECT_EQ(shownId(f, "revealed_hand"), p1_asked ? shown.revealed_to_p1 : shown.revealed_to_p2);
+    EXPECT_EQ(shownId(f, "looked_batch"), p1_asked ? shown.looked_by_p1 : shown.looked_by_p2);
+}
+
+// Should-fix 4: `looked_at` names only the run of top cards the seat knows,
+// never the rest of its deck.
+TEST(PlayServerZonesFrame, LookedAtStopsAtTheFirstTopCardTheSeatDoesNotKnow) {
+    GameState st{};
+    for (uint32_t raw = 1; raw <= 5; ++raw) {
+        GameObject o{};
+        o.id = GameObjectId::fromRaw(raw);
+        o.owner = o.controller = PlayerId::Player1;
+        o.zone = ZoneType::MainDeck;
+        o.card_def_id = 45;
+        st.objects[o.id] = o;
+        st.player(PlayerId::Player1).main_deck.push_back(o.id);   // 5 is the top
+    }
+    EXPECT_TRUE(lookedAtJson(cards().db, st, PlayerId::Player1).empty());
+    knowledge::shown(st, GameObjectId::fromRaw(5), knowledge::only(PlayerId::Player1));
+    knowledge::shown(st, GameObjectId::fromRaw(4), knowledge::only(PlayerId::Player1));
+    knowledge::shown(st, GameObjectId::fromRaw(2), knowledge::only(PlayerId::Player1));
+    const json looked = lookedAtJson(cards().db, st, PlayerId::Player1);
+    ASSERT_EQ(looked.size(), 2u) << "the top two, not card 2 below an unknown card";
+    EXPECT_EQ(looked[0]["id"], 5);
+    EXPECT_EQ(looked[1]["id"], 4);
+    EXPECT_TRUE(lookedAtJson(cards().db, st, PlayerId::Player2).empty());
+}
+
 TEST(PlayServerProtocol, PromptStaysWithItsDecision) {
     LiveGame game;
     Client c;
@@ -1196,7 +1338,7 @@ TEST(PlayServerPromptFrame, NamesTheKindTheChainItemAndTheAskingObject) {
     EXPECT_EQ(promptFrameJson(cards().db, s, target)["source_name"], cards().db.get(213).name);
     target.decider = PlayerId::Player2;
     const json hidden = promptFrameJson(cards().db, s, target);
-    EXPECT_EQ(hidden["source"], 5);
+    EXPECT_FALSE(hidden.contains("source")) << "no id for an object the decider cannot identify";
     EXPECT_FALSE(hidden.contains("source_name"));
 }
 
@@ -1211,11 +1353,26 @@ TEST(PlayServerLegalFrame, AnOptionListsTheTargetsItCarries) {
     Intent plain = aimed;
     plain.targets.clear();
     const StateRenderer renderer(cards().db);
-    const json legal = legalActionsJson(cards().db, renderer, s, {aimed, plain});
+    const json legal = legalActionsJson(cards().db, renderer, s, {aimed, plain},
+                                        /*viewer_p1=*/true, /*viewer_p2=*/false);
     ASSERT_EQ(legal.size(), 2u);
     EXPECT_EQ(legal[0]["card_object_id"], 4);
     EXPECT_EQ(legal[0]["targets"], json::array({1, 5}));
     EXPECT_FALSE(legal[1].contains("targets"));
+    // A target the viewer cannot identify (a card of P1's hand, for P2) keeps
+    // its slot as null; a MakeChoice answer likewise.
+    EXPECT_EQ(legalActionsJson(cards().db, renderer, s, {aimed}, false, true)[0]["targets"],
+              json::array({1, nullptr}));
+    Intent choice;
+    choice.type = IntentType::MakeChoice;
+    choice.player = PlayerId::Player2;
+    choice.chosen_objects = {GameObjectId::fromRaw(5), GameObjectId::fromRaw(2)};
+    EXPECT_EQ(legalActionsJson(cards().db, renderer, s, {choice}, false, true)[0]["chosen_objects"],
+              json::array({nullptr, nullptr}));
+    EXPECT_EQ(legalActionsJson(cards().db, renderer, s, {choice}, true, false)[0]["chosen_objects"],
+              json::array({5, 2}));
+    EXPECT_EQ(legalActionsJson(cards().db, renderer, s, {choice}, false, false, true)[0]["chosen_objects"],
+              json::array({5, 2})) << "reveal_all";
 }
 
 TEST(PlayServerLegalFrame, AMovePlayOrHideNamesWhereItGoesAndAMoveItsUnits) {
@@ -1357,11 +1514,55 @@ TEST(PlayServerZonesFrame, AFacedownCardIsListedAtItsBattlefieldNamedOnlyToWhoMa
     for (const auto& unit : shown[0]["units"]) EXPECT_NE(unit["id"], 2);
 
     const json withheld = battlefieldsFrameJson(cards().db, s, false, true)[0]["facedown"][0];
-    EXPECT_EQ(withheld["id"], 2);
+    EXPECT_FALSE(withheld.contains("id"))
+        << "a hidden card keeps its object id: sending it would tie it to where it was seen";
     EXPECT_TRUE(withheld["name"].is_null());
     EXPECT_EQ(withheld["controller"], "P1");
     EXPECT_EQ(withheld["facedown"], true);
     EXPECT_FALSE(withheld.contains("might"));
+    EXPECT_FALSE(battlefieldsFrameJson(cards().db, s, false, false)[0]["facedown"][0].contains("id"))
+        << "a spectator";
+    EXPECT_EQ(battlefieldsFrameJson(cards().db, s, false, false, true)[0]["facedown"][0]["id"], 2)
+        << "reveal_all";
+}
+
+// CR 811 (B3 of the PR #73 review): P2's hand is revealed to P1, then P2
+// hides a card from it. The object keeps its id, so nothing in P1's view may
+// carry that id next to anything P1 cannot identify: not the facedown entry,
+// not an option's target, not the chain, not the prompt.
+TEST(PlayServerZonesFrame, AHiddenCardSeenInARevealedHandCannotBeMatchedByItsId) {
+    GameState s = editorState();
+    auto& hidden = s.objects[GameObjectId::fromRaw(2)];   // P1's facedown card
+    hidden.card_def_id = 45;
+    const StateRenderer renderer(cards().db);
+    const json bf = battlefieldsFrameJson(cards().db, s, false, true);
+    EXPECT_EQ(bf[0]["facedown"][0].dump().find("\"id\""), std::string::npos);
+    Intent aim;
+    aim.type = IntentType::PlayActionCard;
+    aim.player = PlayerId::Player2;
+    aim.targets = {GameObjectId::fromRaw(2)};
+    EXPECT_EQ(legalActionsJson(cards().db, renderer, s, {aim}, false, true)[0]["targets"],
+              json::array({nullptr}));
+    ChainItem ability;
+    ability.id = ChainItemId::fromRaw(1);
+    ability.source = GameObjectId::fromRaw(2);
+    ability.card_def_id = 45;
+    ability.controller = PlayerId::Player1;
+    ability.is_ability = true;
+    s.chain.items = {ability};
+    const json chain = chainFrameJson(cards().db, s, false, true);
+    EXPECT_TRUE(chain[0]["name"].is_null());
+    EXPECT_FALSE(chain[0].contains("source"));
+    EXPECT_EQ(chainFrameJson(cards().db, s, true, false)[0]["source"], 2) << "its controller";
+    // A source that is gone is not named from the item's card.
+    ability.source = GameObjectId::fromRaw(99);
+    s.chain.items = {ability};
+    EXPECT_TRUE(chainFrameJson(cards().db, s, true, true)[0]["name"].is_null());
+    Prompt asked;
+    asked.kind = PromptKind::May;
+    asked.decider = PlayerId::Player2;
+    asked.source = GameObjectId::fromRaw(2);
+    EXPECT_FALSE(promptFrameJson(cards().db, s, asked).contains("source"));
 }
 
 TEST(PlayServerPromptFrame, ADecisionFrameCarriesItsQuestionForTheSeatAsked) {
