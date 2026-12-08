@@ -101,7 +101,7 @@ public:
             int n = std::min(5, static_cast<int>(deck.size()));
             std::vector<GameObjectId> top(deck.end() - n, deck.end());
             for (auto id : top)
-                knowledge::shown(ctx.state, id, knowledge::only(ctx.controller));
+                lookAtDeckCard(ctx, id);
             std::vector<GameObjectId> gears;
             for (auto id : top) if (ctx.state.getObject(id).isGear()) gears.push_back(id);
             int go = confirmOptional(ctx, "Command: Attack: reveal a gear and draw it", [ok=!gears.empty()]{ return ok; });

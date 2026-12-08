@@ -34,7 +34,7 @@ public:
         // The look (knowledge tracker): the controller now knows these three,
         // so the prompt below names them to it (batch 5b item L2: a deck card
         // the decider was not shown has no card in its action slot).
-        for (auto id : top3) knowledge::shown(ctx.state, id, knowledge::only(ctx.controller));
+        for (auto id : top3) lookAtDeckCard(ctx, id);
         // "You may reveal a unit from among them and draw it." — which one, or
         // none. Asked as this resolves: the cards are only looked at now.
         // At resolution: a card in a hidden zone is not a target (CR 355.10.a; batch M1).

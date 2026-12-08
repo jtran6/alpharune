@@ -372,6 +372,20 @@ struct CardRevealedEvent {
     ZoneType     source_zone     = ZoneType::MainDeck;
 };
 
+/// A player looked at a card of their own Main Deck privately ("look at the
+/// top N": Trifarian Captain, Ivern, Fate Weaver...; `lookAtDeckCard` in
+/// src/cards/card_helpers.h). Looking is not revealing (CR 425.2.b): nothing
+/// in the engine subscribes to this, no trigger fires on it, and it does not
+/// count as EventBus activity. It is for front ends that show the looker what
+/// it saw (the play server's `looked_batch`). Emitted once per card that the
+/// look newly shows to `looker`, and only while someone is listening.
+struct CardLookedAtEvent {
+    GameObjectId card;
+    CardDefId    card_def_id;
+    PlayerId     owner;
+    PlayerId     looker = PlayerId::None;
+};
+
 /// A player Predicted (CR 437): they looked at the top of their Main Deck.
 /// `count` is how many cards that look covered. The cards themselves stay
 /// off this event; a Predict is private.
@@ -495,6 +509,7 @@ public:
     boost::signals2::signal<void(const ChainEmptiedEvent&)>        on_chain_emptied;
     boost::signals2::signal<void(const SpellResolvedEvent&)>       on_spell_resolved;
     boost::signals2::signal<void(const CardRevealedEvent&)>        on_card_revealed;
+    boost::signals2::signal<void(const CardLookedAtEvent&)>        on_card_looked_at;
     boost::signals2::signal<void(const PredictEvent&)>             on_predicted;
 
     // Convenience emit methods
@@ -534,6 +549,9 @@ public:
     void emit(const ChainEmptiedEvent& e);
     void emit(const SpellResolvedEvent& e);
     void emit(const CardRevealedEvent& e);
+    /// Unlike every other emit, does not count as activity(): a look changes
+    /// nothing the engine reads (see CardLookedAtEvent).
+    void emit(const CardLookedAtEvent& e);
     void emit(const PredictEvent& e);
 
     // ── Holding ──

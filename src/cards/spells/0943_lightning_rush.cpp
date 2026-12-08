@@ -33,8 +33,7 @@ public:
             if (ri.resume_data.empty()) { ri.resume_point = 2; return; }
             // A private look at the top three.
             for (size_t i = 0; i < ri.resume_data.size(); ++i) {
-                knowledge::shown(ctx.state, GameObjectId::fromRaw(ri.resume_data[i]),
-                                 knowledge::only(ctx.controller));
+                lookAtDeckCard(ctx, GameObjectId::fromRaw(ri.resume_data[i]));
             }
             // "As you look at me" replacements (Nocturne, Horrifying; D71): a
             // card that leaves as it is looked at is not one of the three.

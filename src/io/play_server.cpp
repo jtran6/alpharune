@@ -1,4 +1,8 @@
 #include "play_server.h"
+#include "chain_frame.h"
+#include "legal_frame.h"
+#include "object_frame.h"
+#include "prompt_frame.h"
 #include "play_index_html.h"
 #include "replay_writer.h"
 #include "state_editor.h"
@@ -9,6 +13,8 @@
 #include "core/game_state.h"
 #include "core/intent.h"
 #include "engine/game_engine.h"
+#include "engine/deck_ops.h"
+#include "engine/knowledge_tracker.h"
 
 #include <boost/beast/core.hpp>
 #include <boost/beast/http.hpp>
@@ -215,6 +221,36 @@ struct PlayServer::Impl {
     // alongside the otherwise opaque MakeChoice options.
     std::mutex prompt_mu;
     std::string last_prompt;
+
+    // What one player was shown of hidden cards, in batches (see
+    // PlayServer::notifyCardRevealed): `revealed_hand` and `looked_batch`.
+    // A batch takes cards until the next decision is made (`open`); it is
+    // sent while it has cards; it ends with the effect that showed them
+    // (CR 425.1.a.3: `ending` once that chain item has resolved), and is
+    // dropped when its player has made a decision after that, so the player
+    // is sent it on at least one decision frame.
+    struct ShownBatch {
+        int seq = 0;
+        bool open = false;
+        bool ending = false;
+        json cards = json::array();
+        std::set<uint32_t> ids;
+        void add(uint32_t id, json card) {
+            if (!open) {
+                ++seq;
+                cards = json::array();
+                ids.clear();
+                open = true;
+                ending = false;
+            }
+            if (ids.insert(id).second) cards.push_back(std::move(card));
+        }
+        void drop() { cards = json::array(); ids.clear(); open = ending = false; }
+        json frame() const { return {{"seq", seq}, {"cards", cards}}; }
+    };
+    std::mutex reveal_mu;
+    ShownBatch revealed[2];   // index 0 = P1, 1 = P2: an opponent's hand shown to them
+    ShownBatch looked[2];     // their own Main Deck cards they looked at
 
     // Spectator gate (see PlayServer::awaitSpectatorStep). The engine
     // thread parks on spec_cv with spec_waiting set; the IO thread wakes
@@ -735,12 +771,26 @@ private:
 
 // ─── State snapshot builder ────────────────────────────────────────────────
 
-namespace {
+static bool frameMayIdentify(const GameState& state, GameObjectId id,
+                      bool viewer_p1, bool viewer_p2, bool reveal_all) {
+    if (!state.objectExists(id)) return false;
+    if (reveal_all) return true;
+    if (knowledge::identityVisible(state, id, PlayerId::None)) return true;   // public
+    return (viewer_p1 && knowledge::identityVisible(state, id, PlayerId::Player1)) ||
+           (viewer_p2 && knowledge::identityVisible(state, id, PlayerId::Player2));
+}
 
-json buildLegalActionJson(const CardDB& db,
-                          const StateRenderer& renderer,
-                          const GameState& state,
-                          const std::vector<Intent>& actions) {
+json legalActionsJson(const CardDB& db,
+                      const StateRenderer& renderer,
+                      const GameState& state,
+                      const std::vector<Intent>& actions,
+                      bool viewer_p1, bool viewer_p2, bool reveal_all) {
+    // An object the viewer cannot identify is listed as null, in its slot: a
+    // stable id would tie it to where the viewer saw it last (CR 811).
+    auto idOrNull = [&](GameObjectId id) -> json {
+        if (!frameMayIdentify(state, id, viewer_p1, viewer_p2, reveal_all)) return nullptr;
+        return static_cast<int>(id.raw());
+    };
     json arr = json::array();
     for (size_t i = 0; i < actions.size(); ++i) {
         const auto& a = actions[i];
@@ -778,19 +828,62 @@ json buildLegalActionJson(const CardDB& db,
             {"type",  a.describe().substr(0, a.describe().find('('))},
         };
         if (a.card != kInvalidId) item["card_object_id"] = static_cast<int>(a.card.raw());
-        if (a.ability_source != kInvalidId) item["ability_source"] = static_cast<int>(a.ability_source.raw());
+        if (a.ability_source != kInvalidId) {
+            item["ability_source"] = static_cast<int>(a.ability_source.raw());
+            item["ability_index"] = a.ability_index;
+            if (a.granted_ability_def != kInvalidId)
+                item["ability_card"] = db.get(a.granted_ability_def).name;
+            if (!a.targets.empty() && state.objectExists(a.ability_source)) {
+                const auto& src = state.getObject(a.ability_source);
+                if (src.isGear() && !src.attached_to.has_value() &&
+                    src.card_def_id != kInvalidId &&
+                    db.get(src.card_def_id).keywords.has(Keyword::Equip))
+                    item["equip"] = true;
+            }
+        }
+        if (a.type == IntentType::MakeChoice) {
+            json chosen = json::array();
+            for (auto id : a.chosen_objects) chosen.push_back(idOrNull(id));
+            item["chosen_objects"] = std::move(chosen);
+            if (a.chosen_value) item["chosen_value"] = *a.chosen_value;
+        }
+        if (!a.targets.empty()) {
+            json targets = json::array();
+            for (auto id : a.targets) targets.push_back(idOrNull(id));
+            item["targets"] = std::move(targets);
+        }
+        auto locationJson = [](const LocationId& loc) -> json {
+            if (std::holds_alternative<BattlefieldLocation>(loc))
+                return static_cast<int>(std::get<BattlefieldLocation>(loc).id.raw());
+            return "base";
+        };
+        if (a.type == IntentType::StandardMove) {
+            json units = json::array();
+            for (auto id : a.units_to_move) units.push_back(static_cast<int>(id.raw()));
+            item["units"] = std::move(units);
+            if (a.move_destination) item["destination"] = locationJson(*a.move_destination);
+        } else if (a.type == IntentType::HideCard && a.chosen_battlefield != kInvalidId) {
+            item["destination"] = static_cast<int>(a.chosen_battlefield.raw());
+        } else if (a.play_location) {
+            item["destination"] = locationJson(*a.play_location);
+        }
         arr.push_back(std::move(item));
     }
     return arr;
 }
 
-json objToJson(const CardDB& db, const GameState& state, GameObjectId oid) {
+json objectFrameJson(const CardDB& db, const GameState& state, GameObjectId oid) {
     const auto& obj = state.getObject(oid);
     std::string name;
     if (obj.card_def_id != kInvalidId) {
         name = db.get(obj.card_def_id).name;
     } else {
         name = obj.name.empty() ? "(token)" : obj.name.get();
+    }
+    json keywords = json::array();
+    for (uint32_t k = 0; k < static_cast<uint32_t>(Keyword::Count); ++k) {
+        const auto kw = static_cast<Keyword>(k);
+        if (obj.hasKeyword(kw)) keywords.push_back(toString(kw));
     }
     return json{
         {"id", static_cast<int>(oid.raw())},
@@ -800,7 +893,20 @@ json objToJson(const CardDB& db, const GameState& state, GameObjectId oid) {
         {"might", obj.current_might},
         {"controller", playerToStr(obj.controller)},
         {"owner", playerToStr(obj.owner)},
+        {"attached_to", obj.attached_to.has_value()
+                            ? json(static_cast<int>(obj.attached_to->raw()))
+                            : json(nullptr)},
+        {"keywords", std::move(keywords)},
+        {"buffs", obj.buff_count},
+        {"stunned", obj.is_stunned},
+        {"empowered", obj.empowered},
     };
+}
+
+namespace {
+
+json objToJson(const CardDB& db, const GameState& state, GameObjectId oid) {
+    return objectFrameJson(db, state, oid);
 }
 
 /// `show_hand` / `show_decks`: whether the frame's viewer may see this
@@ -820,7 +926,7 @@ json buildZoneJson(const CardDB& db, const GameState& state, PlayerId pid,
     if (!show_decks) { hidden.push_back("main_deck"); hidden.push_back("rune_deck"); }
 
     // Sweep all GameObjects for ones at this player's base. Battlefield
-    // units live in a separate per-BF bucket — see buildBattlefieldsJson.
+    // units live in a separate per-BF bucket — see battlefieldsFrameJson.
     json base = json::array();
     for (const auto& [oid, obj] : state.objects) {
         if (obj.zone != ZoneType::Base) continue;
@@ -837,6 +943,8 @@ json buildZoneJson(const CardDB& db, const GameState& state, PlayerId pid,
         {"trash",      vecToJson(ps.trash, true)},
         {"banishment", vecToJson(ps.banishment, true)},
         {"base",       std::move(base)},
+        {"legend",     state.objectExists(ps.legend_zone)
+                           ? objToJson(db, state, ps.legend_zone) : json(nullptr)},
         {"hand_count",      ps.hand.size()},
         {"main_deck_count", ps.main_deck.size()},
         {"rune_deck_count", ps.rune_deck.size()},
@@ -848,7 +956,10 @@ json buildZoneJson(const CardDB& db, const GameState& state, PlayerId pid,
     return z;
 }
 
-json buildBattlefieldsJson(const CardDB& db, const GameState& state) {
+} // namespace
+
+json battlefieldsFrameJson(const CardDB& db, const GameState& state,
+                           bool viewer_p1, bool viewer_p2, bool reveal_all) {
     json arr = json::array();
     for (const auto& bf : state.battlefields) {
         json units = json::array();
@@ -857,7 +968,22 @@ json buildBattlefieldsJson(const CardDB& db, const GameState& state) {
             if (!obj.location.has_value()) continue;
             if (!std::holds_alternative<BattlefieldLocation>(*obj.location)) continue;
             if (std::get<BattlefieldLocation>(*obj.location).id != bf.id) continue;
-            units.push_back(objToJson(db, state, oid));
+            units.push_back(objectFrameJson(db, state, oid));
+        }
+        json facedown = json::array();
+        for (auto oid : bf.facedown) {
+            if (!state.objectExists(oid)) continue;
+            const auto& obj = state.getObject(oid);
+            // No id for a card the viewer cannot identify: the object keeps
+            // its id when it is hidden (deck::putFacedown), so the id would
+            // tie it to a revealed hand or an earlier frame (CR 811).
+            json card = frameMayIdentify(state, oid, viewer_p1, viewer_p2, reveal_all)
+                ? objectFrameJson(db, state, oid)
+                : json{{"name", nullptr},
+                       {"controller", playerToStr(obj.controller)},
+                       {"owner", playerToStr(obj.owner)}};
+            card["facedown"] = true;
+            facedown.push_back(std::move(card));
         }
         std::string controller_str = "none";
         if (bf.controller.has_value()) controller_str = playerToStr(*bf.controller);
@@ -876,13 +1002,91 @@ json buildBattlefieldsJson(const CardDB& db, const GameState& state) {
             {"controller", controller_str},
             {"contributed_by", contributor_str},
             {"units", std::move(units)},
+            {"facedown", std::move(facedown)},
             {"is_token", bf.is_token},
         });
     }
     return arr;
 }
 
-} // namespace
+json chainFrameJson(const CardDB& db, const GameState& state,
+                    bool viewer_p1, bool viewer_p2, bool reveal_all) {
+    // An item is named only from its source, and only if the viewer may
+    // identify that source: an item whose source is gone is not named from
+    // its card, which could be a card the viewer never saw.
+    auto nameOf = [&](const ChainItem& item) -> json {
+        if (!frameMayIdentify(state, item.source, viewer_p1, viewer_p2, reveal_all))
+            return nullptr;
+        const auto& obj = state.getObject(item.source);
+        if (obj.card_def_id != kInvalidId) return db.get(obj.card_def_id).name;
+        if (!obj.name.empty()) return obj.name.get();
+        if (item.card_def_id != kInvalidId) return db.get(item.card_def_id).name;
+        return nullptr;
+    };
+    auto shown = [&](GameObjectId id) {
+        if (!state.objectExists(id)) return false;
+        const auto& obj = state.getObject(id);
+        return obj.location.has_value() && obj.zone != ZoneType::FacedownZone;
+    };
+    auto itemJson = [&](const ChainItem& item, const char* status) {
+        std::vector<GameObjectId> chosen;
+        for (const auto& list : {item.targets, item.chosen_objects})
+            for (auto id : list)
+                if (shown(id) && std::find(chosen.begin(), chosen.end(), id) == chosen.end())
+                    chosen.push_back(id);
+        json targets = json::array();
+        for (auto id : chosen) targets.push_back(static_cast<int>(id.raw()));
+        const char* kind = item.is_spell     ? "spell"
+                         : item.is_permanent ? "permanent"
+                         : item.is_ability   ? (item.is_activated_ability ? "activated_ability"
+                                                                          : "triggered_ability")
+                                             : "other";
+        json entry = {
+            {"id", static_cast<int>(item.id.raw())},
+            {"name", nameOf(item)},
+            {"controller", playerToStr(item.controller)},
+            {"kind", kind},
+            {"status", status},
+            {"targets", std::move(targets)},
+        };
+        if (!entry["name"].is_null() && item.source != kInvalidId)
+            entry["source"] = static_cast<int>(item.source.raw());
+        if (item.chosen_item != kInvalidId)
+            entry["chosen_item"] = static_cast<int>(item.chosen_item.raw());
+        return entry;
+    };
+    json arr = json::array();
+    for (const auto& item : state.chain.items)
+        arr.push_back(itemJson(item, item.status == ChainItemStatus::Finalized ? "finalized"
+                                                                              : "pending"));
+    // An item whose choices are made again while it resolves is on the chain
+    // and resolving at once: it is listed once, where it stands.
+    const auto& resuming = state.chain.resuming;
+    if (resuming.has_value() &&
+        std::none_of(state.chain.items.begin(), state.chain.items.end(),
+                     [&](const ChainItem& item) { return item.id == resuming->id; }))
+        arr.push_back(itemJson(*resuming, "resolving"));
+    return arr;
+}
+
+json promptFrameJson(const CardDB& db, const GameState& state, const Prompt& prompt) {
+    json info = {
+        {"kind", toString(prompt.kind)},
+        {"at_finalization", prompt.at_finalization},
+        {"is_spell", prompt.is_spell},
+    };
+    if (prompt.chain_item != kInvalidId)
+        info["chain_item"] = static_cast<int>(prompt.chain_item.raw());
+    // The asking object, id and name, only if the decider may identify it.
+    if (prompt.source != kInvalidId && state.objectExists(prompt.source) &&
+        knowledge::identityVisible(state, prompt.source, prompt.decider)) {
+        info["source"] = static_cast<int>(prompt.source.raw());
+        const auto& obj = state.getObject(prompt.source);
+        if (obj.card_def_id != kInvalidId) info["source_name"] = db.get(obj.card_def_id).name;
+        else if (!obj.name.empty()) info["source_name"] = obj.name.get();
+    }
+    return info;
+}
 
 PlayServer::Impl::Park PlayServer::Impl::parkedLocked() {
     Park park;
@@ -945,6 +1149,27 @@ RenderVisibility PlayServer::Impl::visibilityFor(const Park& park) const {
     return v;
 }
 
+// The cards of `seat`'s Main Deck it is looking at (Trifarian Captain, Double
+// Trouble, Predict...): the ones an effect took out and holds, then the run
+// of cards from the top whose identity it knows. Only for the seat asked.
+json lookedAtJson(const CardDB& db, const GameState& state, PlayerId seat) {
+    json out = json::array();
+    std::vector<GameObjectId> held;
+    for (const auto& [id, obj] : state.objects)
+        if (obj.owner == seat && deck::whereIs(state, id) == knowledge::Place::Held &&
+            knowledge::identityVisible(state, id, seat))
+            held.push_back(id);
+    std::sort(held.begin(), held.end(),
+              [](GameObjectId a, GameObjectId b) { return a.raw() < b.raw(); });
+    for (auto id : held) out.push_back(objectFrameJson(db, state, id));
+    const auto& deck = state.player(seat).main_deck;   // top = back
+    for (auto it = deck.rbegin(); it != deck.rend(); ++it) {
+        if (!knowledge::identityVisible(state, *it, seat)) break;
+        out.push_back(objectFrameJson(db, state, *it));
+    }
+    return out;
+}
+
 json PlayServer::Impl::buildSnapshotLocked(const Park& /*park*/, const RenderVisibility& vis) {
     const auto& st = parent.engine_.state();
     const auto& cfg = parent.config_;
@@ -955,7 +1180,9 @@ json PlayServer::Impl::buildSnapshotLocked(const Park& /*park*/, const RenderVis
         {"P1", buildZoneJson(parent.card_db_, st, PlayerId::Player1, vis.p1, cfg.reveal_hidden)},
         {"P2", buildZoneJson(parent.card_db_, st, PlayerId::Player2, vis.p2, cfg.reveal_hidden)},
     };
-    snap["battlefields"] = buildBattlefieldsJson(parent.card_db_, st);
+    snap["battlefields"] = battlefieldsFrameJson(parent.card_db_, st, vis.p1, vis.p2,
+                                                 cfg.reveal_hidden);
+    snap["chain"] = chainFrameJson(parent.card_db_, st, vis.p1, vis.p2, cfg.reveal_hidden);
     // Phase name string — int-only was a UX miss, the integer phase
     // tells the user nothing without a CR cross-reference.
     const char* phase_name = "?";
@@ -1021,6 +1248,7 @@ json PlayServer::Impl::buildFrameLocked(const Park& park, bool can_read, Audienc
             {"render_text", ""},
             {"zones", {{"P1", empty_zone}, {"P2", empty_zone}}},
             {"battlefields", json::array()},
+            {"chain", json::array()},
             {"turn", json::object()},
             {"game_over", false},
         };
@@ -1056,13 +1284,45 @@ json PlayServer::Impl::buildFrameLocked(const Park& park, bool can_read, Audienc
     }
     // Labels name cards, so they need GameState: only decisions have any.
     frame["legal"] = at_decision
-        ? buildLegalActionJson(parent.card_db_, parent.renderer_,
-                               parent.engine_.state(), legal)
+        ? legalActionsJson(parent.card_db_, parent.renderer_,
+                           parent.engine_.state(), legal, vis.p1, vis.p2,
+                           parent.config_.reveal_hidden)
         : json::array();
+
+    {
+        // Whose private view this frame is: the seat whose hand it shows. A
+        // seat-bound frame is its seat's; a Shared frame with one human seat
+        // is that seat's, in hot-seat play the deciding player's; a frame
+        // that shows both hands (god mode) or neither (spectators) carries
+        // the deciding human's, or none.
+        int observer = -1;
+        if (vis.p1 != vis.p2) observer = vis.p1 ? 0 : 1;
+        else if (vis.p1 && park.kind == Park::Kind::Human)
+            observer = park.player == PlayerId::Player1 ? 0
+                     : park.player == PlayerId::Player2 ? 1 : -1;
+        std::lock_guard<std::mutex> lock(reveal_mu);
+        if (observer >= 0 && !revealed[observer].cards.empty())
+            frame["revealed_hand"] = revealed[observer].frame();
+        if (observer >= 0 && !looked[observer].cards.empty())
+            frame["looked_batch"] = looked[observer].frame();
+    }
 
     if (at_decision && asked_here) {
         std::lock_guard<std::mutex> lock(prompt_mu);
         if (!last_prompt.empty()) frame["prompt"] = last_prompt;
+        if (park.kind == Park::Kind::Human) {
+            const Prompt& prompt = parent.engine_.pendingPrompt();
+            frame["prompt_info"] = promptFrameJson(parent.card_db_, parent.engine_.state(),
+                                                   prompt);
+            // What the deciding seat is looking at, on a card's own question
+            // only (a "may", a pick, a target...): not on an open decision
+            // (main phase, priority, focus) where the cards it still knows on
+            // top of its deck are no part of the question.
+            if (prompt.kind >= PromptKind::May && prompt.kind < PromptKind::Count) {
+                json cards = lookedAtJson(parent.card_db_, parent.engine_.state(), park.player);
+                if (!cards.empty()) frame["looked_at"] = std::move(cards);
+            }
+        }
     }
     return frame;
 }
@@ -1243,8 +1503,56 @@ void PlayServer::publishEngineState() {
     impl_->broadcast(/*on_engine_thread=*/true);
 }
 
-void PlayServer::notifyDecisionMade() {
+void PlayServer::notifyDecisionMade(PlayerId decider) {
     impl_->clearPrompt();
+    std::lock_guard<std::mutex> lock(impl_->reveal_mu);
+    for (int i = 0; i < 2; ++i) {
+        const PlayerId seat = i == 0 ? PlayerId::Player1 : PlayerId::Player2;
+        for (auto* batch : {&impl_->revealed[i], &impl_->looked[i]}) {
+            // An ending batch has been on this player's decision frame by now.
+            if (batch->ending && (decider == PlayerId::None || decider == seat)) batch->drop();
+            batch->open = false;
+        }
+    }
+}
+
+void PlayServer::notifyChainItemResolved() {
+    std::lock_guard<std::mutex> lock(impl_->reveal_mu);
+    for (int i = 0; i < 2; ++i)
+        for (auto* batch : {&impl_->revealed[i], &impl_->looked[i]})
+            if (!batch->cards.empty()) batch->ending = true;
+}
+
+void PlayServer::notifyCardRevealed(const CardRevealedEvent& e) {
+    if (e.source_zone != ZoneType::Hand && e.source_zone != ZoneType::MainDeck) return;
+    const auto& st = engine_.state();
+    if (!st.objectExists(e.card)) return;
+    json card = objectFrameJson(card_db_, st, e.card);
+    std::lock_guard<std::mutex> lock(impl_->reveal_mu);
+    if (e.source_zone == ZoneType::MainDeck) {
+        // A private look announced as a reveal to its owner (Predict).
+        if (e.revealed_to_all || e.revealed_to != e.owner) return;
+        const int i = e.owner == PlayerId::Player1 ? 0 : e.owner == PlayerId::Player2 ? 1 : -1;
+        if (i >= 0) impl_->looked[i].add(e.card.raw(), std::move(card));
+        return;
+    }
+    for (int i = 0; i < 2; ++i) {
+        const PlayerId observer = i == 0 ? PlayerId::Player1 : PlayerId::Player2;
+        if (observer == e.owner) continue;
+        if (!e.revealed_to_all && e.revealed_to != observer) continue;
+        impl_->revealed[i].add(e.card.raw(), card);
+    }
+}
+
+void PlayServer::notifyCardLookedAt(const CardLookedAtEvent& e) {
+    if (e.looker != e.owner) return;
+    const auto& st = engine_.state();
+    if (!st.objectExists(e.card)) return;
+    const int i = e.owner == PlayerId::Player1 ? 0 : e.owner == PlayerId::Player2 ? 1 : -1;
+    if (i < 0) return;
+    json card = objectFrameJson(card_db_, st, e.card);
+    std::lock_guard<std::mutex> lock(impl_->reveal_mu);
+    impl_->looked[i].add(e.card.raw(), std::move(card));
 }
 
 void PlayServer::notifyGameFinished() {
