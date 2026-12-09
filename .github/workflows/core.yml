@@ -24,15 +24,14 @@ env:
 
 jobs:
   core:
-    # Pinned to ubuntu-24.04, not ubuntu-latest. As of 2026-12, latest is
-    # Ubuntu 26.04. The Boost `system` component has already been dropped
-    # (this PR); Boost.System has been header-only since 1.69, so that is
-    # no longer the reason to stay on 24.04. A 26.04 dry-run still failed
-    # IsMctsGoldenTest.UctAndPuctMatchA812ed9b (search output diverges from
-    # the golden at line 49). That is under investigation; do not unpin
-    # until it is resolved. When retesting, use the explicit ubuntu-26.04
-    # label, not ubuntu-latest.
-    runs-on: ubuntu-24.04
+    # Explicit ubuntu-26.04 label, not ubuntu-latest, so the image only changes
+    # when someone edits this line (ubuntu-latest resolved to 26.04 on
+    # 2026-12-08, but will move on). Its g++-14 defaults to -march=x86-64-v3
+    # (FMA and AVX2 on), so this job is also the FMA-contraction guard: the
+    # UCT/PUCT golden diverges at line 49 unless CMakeLists.txt compiles with
+    # -ffp-contract=off. -march=x86-64-v3 is passed explicitly below so the
+    # guard does not depend on the image's compiler defaults. See #72, #74.
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -68,10 +67,10 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/ccache
-          key: ccache-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'src/openspiel/CMakeLists.txt') }}-${{ github.sha }}
+          key: ccache-ubuntu-26.04-x86-64-v3-${{ hashFiles('CMakeLists.txt', 'src/openspiel/CMakeLists.txt') }}-${{ github.sha }}
           restore-keys: |
-            ccache-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'src/openspiel/CMakeLists.txt') }}-
-            ccache-${{ runner.os }}-
+            ccache-ubuntu-26.04-x86-64-v3-${{ hashFiles('CMakeLists.txt', 'src/openspiel/CMakeLists.txt') }}-
+            ccache-ubuntu-26.04-x86-64-v3-
 
       - name: Configure
         run: |
@@ -80,11 +79,14 @@ jobs:
           # (see CLAUDE.md on ccache + PCH). OpenSpiel, abseil and GoogleTest are
           # cloned by CMake into build/_deps.
           # CXX/CC are g++-14/gcc-14 (job env); also pass them explicitly so
-          # CMake does not pick /usr/bin/c++ (GCC 13 on ubuntu-24.04).
+          # CMake does not pick the system default c++ (GCC 15 on ubuntu-26.04).
+          # -march=x86-64-v3 is explicit (the image default already is) so FMA stays on
+          # even if the image changes; -ffp-contract=off comes from CMakeLists.txt.
           cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_C_COMPILER=gcc-14 \
             -DCMAKE_CXX_COMPILER=g++-14 \
+            -DCMAKE_CXX_FLAGS=-march=x86-64-v3 \
             -DRIFTBOUND_BUILD_LIBTORCH=OFF \
             -DRIFTBOUND_USE_PCH=OFF \
             -DRIFTBOUND_BUILD_JOBS=${BUILD_JOBS} \
@@ -96,13 +98,15 @@ jobs:
           cmake --build build -j"${BUILD_JOBS}" --target riftbound_tests riftbound_openspiel_tests
           echo "build seconds: $(( $(date +%s) - start ))"
           ccache --show-stats || true
+          # Informational: the flags a golden-relevant TU is compiled with.
+          ninja -C build -t commands riftbound_openspiel_tests | grep 'agents/ismcts_search.cpp' | head -1 | grep -oE -- '-march=[^ ]+|-ffp-contract=[^ ]+|-O[0-9]' || true
 
       - name: Save ccache
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'
         uses: actions/cache/save@v4
         with:
           path: ~/.cache/ccache
-          key: ccache-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'src/openspiel/CMakeLists.txt') }}-${{ github.sha }}
+          key: ccache-ubuntu-26.04-x86-64-v3-${{ hashFiles('CMakeLists.txt', 'src/openspiel/CMakeLists.txt') }}-${{ github.sha }}
 
       - name: riftbound_tests
         run: |
@@ -136,96 +140,4 @@ jobs:
           path: |
             riftbound_tests.xml
             riftbound_openspiel_tests.xml
-          if-no-files-found: ignore
-
-  # Reproduces the ubuntu-26.04 FMA-contraction failure mode on the pinned
-  # 24.04 runner: compile at -march=x86-64-v3 while keeping -ffp-contract=off
-  # from CMakeLists.txt. Without that flag the UCT/PUCT golden diverges at
-  # line 49. This is a separate job so the main `core` job's configure,
-  # targets and known-failures gate stay unchanged. The filtered gtest run
-  # does not go through check_known_failures.py.
-  fp-contract-guard:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Golden file is byte-identical
-        run: |
-          set -euo pipefail
-          actual=$(sha256sum tests/golden/ismcts_uct_puct_a812ed9b.txt | cut -d' ' -f1)
-          echo "expected $GOLDEN_SHA256"
-          echo "actual   $actual"
-          test "$actual" = "$GOLDEN_SHA256"
-
-      - name: Install build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            cmake ninja-build gcc-14 g++-14 git ccache python3 \
-            libboost-all-dev nlohmann-json3-dev
-          g++-14 --version
-          gcc-14 --version
-          cmake --version
-
-      - name: Restore ccache
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/.cache/ccache
-          key: ccache-x86-64-v3-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'src/openspiel/CMakeLists.txt') }}-${{ github.sha }}
-          restore-keys: |
-            ccache-x86-64-v3-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'src/openspiel/CMakeLists.txt') }}-
-            ccache-x86-64-v3-${{ runner.os }}-
-
-      - name: Configure
-        run: |
-          ccache --max-size=2G
-          # PCH off, as in the local build config, and plain ccache is then safe
-          # (see CLAUDE.md on ccache + PCH). OpenSpiel, abseil and GoogleTest are
-          # cloned by CMake into build/_deps.
-          # CMAKE_CXX_FLAGS sets -march=x86-64-v3; -ffp-contract=off comes from
-          # add_compile_options in CMakeLists.txt and wins over CMAKE_CXX_FLAGS.
-          cmake -S . -B build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_C_COMPILER=gcc-14 \
-            -DCMAKE_CXX_COMPILER=g++-14 \
-            -DCMAKE_CXX_FLAGS=-march=x86-64-v3 \
-            -DRIFTBOUND_BUILD_LIBTORCH=OFF \
-            -DRIFTBOUND_USE_PCH=OFF \
-            -DRIFTBOUND_BUILD_JOBS=${BUILD_JOBS} \
-            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-
-      - name: Build riftbound_openspiel_tests
-        run: |
-          start=$(date +%s)
-          cmake --build build -j"${BUILD_JOBS}" --target riftbound_openspiel_tests
-          echo "build seconds: $(( $(date +%s) - start ))"
-          ccache --show-stats || true
-          # One compile line, so a missing flag is obvious in the log.
-          ninja -C build -t commands riftbound_openspiel_tests | grep ismcts_search | head -1 || true
-
-      - name: Save ccache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-        uses: actions/cache/save@v4
-        with:
-          path: ~/.cache/ccache
-          key: ccache-x86-64-v3-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'src/openspiel/CMakeLists.txt') }}-${{ github.sha }}
-
-      - name: IsMctsGolden tests (x86-64-v3)
-        run: |
-          set -euo pipefail
-          export RIFTBOUND_ROOT="$GITHUB_WORKSPACE"
-          # IsMctsGoldenFileTest (sha pin) is on #70; until that lands the filter
-          # still runs UctAndPuctMatchA812ed9b, and the step above checks the sha.
-          # Do not run check_known_failures.py: a filtered report would trip the
-          # count floor and the missing known-failure entry.
-          ./build/src/openspiel/riftbound_openspiel_tests \
-            --gtest_filter='IsMctsGoldenFileTest.*:IsMctsGoldenTest.UctAndPuctMatchA812ed9b'
-
-      - name: Upload golden actual on mismatch
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: fp-contract-guard-actual
-          path: /tmp/ismcts_uct_puct_actual.txt
           if-no-files-found: ignore
