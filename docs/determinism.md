@@ -61,12 +61,21 @@ results with either build (65 of 66 pass, the known `MctsAgentTest.PlaysAFullGam
 failure in both). At 0.064% per draw, 382 draws all avoid a disagreement only about 78% of the
 time (fewer with the self-play draws), so a regenerated golden cannot be assumed to do the same.
 
+Ubuntu 26.04's `amd64v3` glibc (the package variant the GitHub ubuntu-26.04 runner installs)
+is built for x86-64-v3 and contains only the FMA build. On it the tunable below changes nothing,
+and its `log()` output matches the FMA build of baseline glibc 2.43 (checked in an
+`ubuntu:26.04` container with libc6 reinstalled from the amd64v3 variant). Such a machine cannot
+take the non-FMA path at all, but baseline-amd64 glibc on a machine without FMA does take it.
+
 Guarded by `scripts/ci/check_libm_dispatch.sh` (core job, step "Golden holds with non-FMA
-libm"). It reruns the golden tests with libm forced onto its SSE2 build. First it checks that
-the tunable really changes `log()` results (Python's `math.log` calls the same libm), so a glibc
-that ignores the tunable, or a runner without FMA, fails the step instead of passing without
-testing anything. If this step fails after a golden change, the new golden depends on the CPU.
-Pick another seed or scenario, or revisit section 3.
+libm"). It reruns the golden tests with libm forced onto its SSE2 build
+(`GLIBC_TUNABLES=glibc.cpu.hwcaps=-FMA,-AVX2`). First it checks that the tunable really changes
+`log()` results, using perl's `log`, which calls the same libm. If the host libm has no non-FMA
+path, as on the amd64v3 runner, the script runs the same test binary in a baseline-amd64
+`ubuntu:26.04` container (`LIBM_BASELINE_IMAGE`), with its libraries other than glibc's copied
+in, and repeats the check there. It fails instead of passing without testing anything when
+neither works, for example with no docker. If this step fails after a golden change, the new
+golden depends on the CPU. Pick another seed or scenario, or revisit section 3.
 
 ## 3. Decision on correctly rounded math (`det_math`): not adopted
 

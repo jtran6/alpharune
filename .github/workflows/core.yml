@@ -135,6 +135,8 @@ jobs:
       # FMA guards (#82, docs/determinism.md). The first checks every compile line for
       # -ffp-contract=off, whatever -march is. The second reruns the golden with glibc's
       # libm on its non-FMA paths, which the CPU picks at load time regardless of flags.
+      # This runner's amd64v3 glibc has no non-FMA path, so the script runs that part in a
+      # baseline-amd64 ubuntu:26.04 container.
       - name: Every compile uses -ffp-contract=off
         run: scripts/ci/check_fp_contract_flags.sh build riftbound_tests riftbound_openspiel_tests
 
