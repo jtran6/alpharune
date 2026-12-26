@@ -233,9 +233,13 @@ Player2) is parked in `selectAction` waiting for input.
   `chosen_item` the chain item a counter chose (its `id`). An item is
   named (`name`, `source`) only if the viewer may identify its source: a
   spell asking its choices from a hand, or the ability of a facedown
-  card, is named to its controller only, and an item whose source no
-  longer exists is not named; otherwise `name` is `null` and there is no
-  `source`. So the chain differs between audiences only in those names.
+  card, is named to its controller only; otherwise `name` is `null` and
+  there is no `source`. An item whose source no longer exists (a legend
+  Neeko added, which ceases to exist when Neeko leaves the board,
+  CR 107.4.d.2) is named to everyone, with that `source`, if the source
+  was public when the item was finalized, and is not named otherwise; such
+  a `source` is in no zone. So the chain differs between audiences only in
+  those names.
   Built by `chainFrameJson` (`src/io/chain_frame.h`).
 * `prompt_info` (decision frames, for the seat being asked) says what the
   decision asks: `kind` is the engine's `PromptKind` in words
@@ -253,6 +257,11 @@ Player2) is parked in `selectAction` waiting for input.
   `legal[].targets`, an object the viewer may not identify is `null`, in
   its slot. Built by `promptFrameJson`
   (`src/io/prompt_frame.h`).
+  **Note for client authors:** a `null` carries no identity, so several
+  options can have the same `targets` / `chosen_objects` (`[null]` for
+  each of two hidden cards) and differ only in `label`. Never use these
+  arrays as a key for an option or to tell options apart: send back the
+  option's `index`, and show the `label` so the player can choose.
 * `revealed_hand` (`{"seq": n, "cards": [objects]}`): the cards of an
   opponent's hand revealed to the player whose view the frame is
   (Sabotage, Scuttle Crab: "they reveal their hand", CR 425.1); never in
@@ -260,11 +269,15 @@ Player2) is parked in `selectAction` waiting for input.
   decides. Reveals between two decisions form one batch; the next reveal
   after a decision starts a new batch with the next `seq`, so a client
   shows a batch once by remembering the last `seq` it showed. A batch
-  ends with the effect that revealed it (CR 425.1.a.3): once that chain
-  item has resolved, the batch is sent until its player's next decision
-  has been made, then no more. Built by `PlayServer::notifyCardRevealed`
+  ends with the effect that revealed it (CR 425.1.a.3): once the chain
+  item that was resolving as it showed each card has resolved (another
+  item resolving in the meantime, an [Add] ability say, does not end it),
+  the batch is sent until its player's next decision has been made, then
+  no more. Cards shown while no chain item was resolving end with the
+  next item that resolves. Built by `PlayServer::notifyCardRevealed`
   (`main.cpp` connects it to `on_card_revealed`, and
-  `notifyChainItemResolved` to `on_chain_item_resolved`).
+  `notifyChainItemResolved` to `on_chain_item_resolved` and
+  `notifyChainItemFinalized` to `on_chain_item_finalized`).
 * `looked_batch` (same shape, same routing and lifetime): the cards of
   the player's own Main Deck it looked at privately ("look at the top N":
   Trifarian Captain, Ivern, Fate Weaver...; Predict). A card effect
@@ -272,7 +285,11 @@ Player2) is parked in `selectAction` waiting for input.
   it records the look in the knowledge tracker and emits a
   `CardLookedAtEvent`, not a reveal (CR 425.2.b: nothing triggers on it),
   once per card the look newly shows (an effect that resumes after a
-  decision does not announce its cards again). It is sent even when the
+  decision does not announce its cards again). So it lists what the look
+  taught the player, not every card the look covered: a card the player
+  already knew (from an earlier look, say) is not listed again. When the
+  look asks a question, `looked_at` lists every card the player is
+  looking at. It is sent even when the
   look offers no choice (no eligible card), so the player still sees what
   was looked at. Built by `PlayServer::notifyCardLookedAt`.
 * `looked_at` (decision frames, for the seat being asked, on a card's own

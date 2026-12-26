@@ -225,32 +225,50 @@ struct PlayServer::Impl {
     // What one player was shown of hidden cards, in batches (see
     // PlayServer::notifyCardRevealed): `revealed_hand` and `looked_batch`.
     // A batch takes cards until the next decision is made (`open`); it is
-    // sent while it has cards; it ends with the effect that showed them
-    // (CR 425.1.a.3: `ending` once that chain item has resolved), and is
-    // dropped when its player has made a decision after that, so the player
-    // is sent it on at least one decision frame.
+    // sent while it has cards; it ends with the effects that showed them
+    // (CR 425.1.a.3: `ending` once each chain item that was resolving as it
+    // showed a card has resolved; cards shown outside any resolution last
+    // until the next chain item resolves), and is dropped when its player
+    // has made a decision after that, so the player is sent it on at least
+    // one decision frame.
     struct ShownBatch {
         int seq = 0;
         bool open = false;
         bool ending = false;
         json cards = json::array();
         std::set<uint32_t> ids;
-        void add(uint32_t id, json card) {
+        std::set<ChainItemId> effects;   // resolving items that showed cards, not yet resolved
+        void add(uint32_t id, json card, ChainItemId by) {
             if (!open) {
                 ++seq;
                 cards = json::array();
                 ids.clear();
+                effects.clear();
                 open = true;
+                ending = false;
+            }
+            if (by != kInvalidId) {
+                effects.insert(by);
                 ending = false;
             }
             if (ids.insert(id).second) cards.push_back(std::move(card));
         }
-        void drop() { cards = json::array(); ids.clear(); open = ending = false; }
+        /// `item` has resolved (kInvalidId: whatever was resolving).
+        void resolved(ChainItemId item) {
+            if (cards.empty()) return;
+            if (item == kInvalidId) effects.clear();
+            else effects.erase(item);
+            if (effects.empty()) ending = true;
+        }
+        void drop() { cards = json::array(); ids.clear(); effects.clear(); open = ending = false; }
         json frame() const { return {{"seq", seq}, {"cards", cards}}; }
     };
-    std::mutex reveal_mu;
+    std::mutex reveal_mu;     // guards revealed, looked and gone_sources
     ShownBatch revealed[2];   // index 0 = P1, 1 = P2: an opponent's hand shown to them
     ShownBatch looked[2];     // their own Main Deck cards they looked at
+    // Chain items on the chain whose source was public when they were
+    // finalized (PlayServer::notifyChainItemFinalized), for chainFrameJson.
+    ChainSourceNames gone_sources;
 
     // Spectator gate (see PlayServer::awaitSpectatorStep). The engine
     // thread parks on spec_cv with spec_waiting set; the IO thread wakes
@@ -1009,19 +1027,37 @@ json battlefieldsFrameJson(const CardDB& db, const GameState& state,
     return arr;
 }
 
+static json objectNameJson(const CardDB& db, const GameObject& obj) {
+    if (obj.card_def_id != kInvalidId) return db.get(obj.card_def_id).name;
+    if (!obj.name.empty()) return obj.name.get();
+    return nullptr;
+}
+
+std::optional<std::string> publicObjectName(const CardDB& db, const GameState& state,
+                                            GameObjectId object) {
+    if (!state.objectExists(object) ||
+        !knowledge::identityVisible(state, object, PlayerId::None))
+        return std::nullopt;
+    const json name = objectNameJson(db, state.getObject(object));
+    if (name.is_null()) return std::nullopt;
+    return name.get<std::string>();
+}
+
 json chainFrameJson(const CardDB& db, const GameState& state,
-                    bool viewer_p1, bool viewer_p2, bool reveal_all) {
+                    bool viewer_p1, bool viewer_p2, bool reveal_all,
+                    const ChainSourceNames& gone_sources) {
     // An item is named only from its source, and only if the viewer may
-    // identify that source: an item whose source is gone is not named from
-    // its card, which could be a card the viewer never saw.
+    // identify that source. A source that no longer exists is named only if
+    // it was public when the item was finalized (`gone_sources`), never from
+    // the item's card, which could be a card the viewer never saw.
     auto nameOf = [&](const ChainItem& item) -> json {
+        if (!state.objectExists(item.source)) {
+            const auto it = gone_sources.find(item.id);
+            return it == gone_sources.end() ? json(nullptr) : json(it->second);
+        }
         if (!frameMayIdentify(state, item.source, viewer_p1, viewer_p2, reveal_all))
             return nullptr;
-        const auto& obj = state.getObject(item.source);
-        if (obj.card_def_id != kInvalidId) return db.get(obj.card_def_id).name;
-        if (!obj.name.empty()) return obj.name.get();
-        if (item.card_def_id != kInvalidId) return db.get(item.card_def_id).name;
-        return nullptr;
+        return objectNameJson(db, state.getObject(item.source));
     };
     auto shown = [&](GameObjectId id) {
         if (!state.objectExists(id)) return false;
@@ -1082,8 +1118,7 @@ json promptFrameJson(const CardDB& db, const GameState& state, const Prompt& pro
         knowledge::identityVisible(state, prompt.source, prompt.decider)) {
         info["source"] = static_cast<int>(prompt.source.raw());
         const auto& obj = state.getObject(prompt.source);
-        if (obj.card_def_id != kInvalidId) info["source_name"] = db.get(obj.card_def_id).name;
-        else if (!obj.name.empty()) info["source_name"] = obj.name.get();
+        if (json name = objectNameJson(db, obj); !name.is_null()) info["source_name"] = name;
     }
     return info;
 }
@@ -1182,7 +1217,12 @@ json PlayServer::Impl::buildSnapshotLocked(const Park& /*park*/, const RenderVis
     };
     snap["battlefields"] = battlefieldsFrameJson(parent.card_db_, st, vis.p1, vis.p2,
                                                  cfg.reveal_hidden);
-    snap["chain"] = chainFrameJson(parent.card_db_, st, vis.p1, vis.p2, cfg.reveal_hidden);
+    ChainSourceNames gone;
+    {
+        std::lock_guard<std::mutex> lock(reveal_mu);
+        gone = gone_sources;
+    }
+    snap["chain"] = chainFrameJson(parent.card_db_, st, vis.p1, vis.p2, cfg.reveal_hidden, gone);
     // Phase name string — int-only was a UX miss, the integer phase
     // tells the user nothing without a CR cross-reference.
     const char* phase_name = "?";
@@ -1516,11 +1556,31 @@ void PlayServer::notifyDecisionMade(PlayerId decider) {
     }
 }
 
-void PlayServer::notifyChainItemResolved() {
+void PlayServer::notifyChainItemResolved(ChainItemId item) {
     std::lock_guard<std::mutex> lock(impl_->reveal_mu);
     for (int i = 0; i < 2; ++i)
-        for (auto* batch : {&impl_->revealed[i], &impl_->looked[i]})
-            if (!batch->cards.empty()) batch->ending = true;
+        for (auto* batch : {&impl_->revealed[i], &impl_->looked[i]}) batch->resolved(item);
+    impl_->gone_sources.erase(item);
+}
+
+void PlayServer::notifyChainItemFinalized(const ChainItemFinalizedEvent& e) {
+    const auto& st = engine_.state();
+    auto onChain = [&](ChainItemId id) {
+        return (st.chain.resuming.has_value() && st.chain.resuming->id == id) ||
+               std::any_of(st.chain.items.begin(), st.chain.items.end(),
+                           [&](const ChainItem& item) { return item.id == id; });
+    };
+    std::optional<std::string> name = publicObjectName(card_db_, st, e.source);
+    std::lock_guard<std::mutex> lock(impl_->reveal_mu);
+    // An item can leave the chain unresolved (countered): forget it here.
+    std::erase_if(impl_->gone_sources, [&](const auto& entry) { return !onChain(entry.first); });
+    if (name.has_value()) impl_->gone_sources[e.item] = std::move(*name);
+}
+
+/// The chain item whose resolution is under way, whose reveal or look lasts
+/// until it has resolved (CR 425.1.a.3); kInvalidId outside a resolution.
+static ChainItemId resolvingItem(const GameState& state) {
+    return state.chain.resuming.has_value() ? state.chain.resuming->id : ChainItemId{};
 }
 
 void PlayServer::notifyCardRevealed(const CardRevealedEvent& e) {
@@ -1528,19 +1588,20 @@ void PlayServer::notifyCardRevealed(const CardRevealedEvent& e) {
     const auto& st = engine_.state();
     if (!st.objectExists(e.card)) return;
     json card = objectFrameJson(card_db_, st, e.card);
+    const ChainItemId by = resolvingItem(st);
     std::lock_guard<std::mutex> lock(impl_->reveal_mu);
     if (e.source_zone == ZoneType::MainDeck) {
         // A private look announced as a reveal to its owner (Predict).
         if (e.revealed_to_all || e.revealed_to != e.owner) return;
         const int i = e.owner == PlayerId::Player1 ? 0 : e.owner == PlayerId::Player2 ? 1 : -1;
-        if (i >= 0) impl_->looked[i].add(e.card.raw(), std::move(card));
+        if (i >= 0) impl_->looked[i].add(e.card.raw(), std::move(card), by);
         return;
     }
     for (int i = 0; i < 2; ++i) {
         const PlayerId observer = i == 0 ? PlayerId::Player1 : PlayerId::Player2;
         if (observer == e.owner) continue;
         if (!e.revealed_to_all && e.revealed_to != observer) continue;
-        impl_->revealed[i].add(e.card.raw(), card);
+        impl_->revealed[i].add(e.card.raw(), card, by);
     }
 }
 
@@ -1551,8 +1612,9 @@ void PlayServer::notifyCardLookedAt(const CardLookedAtEvent& e) {
     const int i = e.owner == PlayerId::Player1 ? 0 : e.owner == PlayerId::Player2 ? 1 : -1;
     if (i < 0) return;
     json card = objectFrameJson(card_db_, st, e.card);
+    const ChainItemId by = resolvingItem(st);
     std::lock_guard<std::mutex> lock(impl_->reveal_mu);
-    impl_->looked[i].add(e.card.raw(), std::move(card));
+    impl_->looked[i].add(e.card.raw(), std::move(card), by);
 }
 
 void PlayServer::notifyGameFinished() {
