@@ -20,6 +20,14 @@
 /// when both games completed; the report gives pairs W-L-T, the mean pair
 /// score with a paired 95% CI (mean ± 1.96·sd/√pairs), and Wilson's interval
 /// on pairs won (ties as halves). The per-game line is still printed.
+/// --sprt S0,S1 (with --pairs): stop as soon as the pairs played decide
+/// between "A's mean pair score is S1" (H1) and "it is S0" (H0); --pairs is
+/// then the most it plays. E.g. --pairs 2000 --sprt 0.5,0.55 asks whether A
+/// is better. The answer depends on the seed only, not on --threads. The
+/// pairs line covers exactly the pairs the test used; the per-game line also
+/// counts games that were still running when it stopped. After an early stop
+/// the interval on the pairs line leans away from 0.5: use it as a rough
+/// size, and a fixed --pairs run on a fresh seed for the real one.
 /// The engine still tosses the coin for the first player.
 /// A draw counts half a win; an engine error is reported and left out of the
 /// rate (and, under --pairs, drops its pair). The per-game interval is
@@ -61,7 +69,11 @@
 using namespace riftbound;
 using riftbound::search_strength::gameLayout;
 using riftbound::search_strength::GameScore;
+using riftbound::search_strength::parseNumber;
 using riftbound::search_strength::parseWholeNumber;
+using riftbound::search_strength::Sprt;
+using riftbound::search_strength::SprtDecision;
+using riftbound::search_strength::SprtOptions;
 constexpr long long kMaxCount = std::numeric_limits<int>::max();
 using riftbound::search_strength::summarizePairs;
 using riftbound::search_strength::wilson;
@@ -165,6 +177,11 @@ const char* kUsage =
     "  --pairs P             2P games; games 2p and 2p+1 share seed and decks and swap\n"
     "                        the agents (seats and decks); stats per completed pair.\n"
     "                        Mutually exclusive with --games.\n"
+    "  --sprt S0,S1          with --pairs: stop once the pairs decide whether A's mean\n"
+    "                        pair score is S1 (H1) or S0 (H0), e.g. 0.5,0.55\n"
+    "  --sprt-alpha X        chance of a wrong H1 (default 0.05)\n"
+    "  --sprt-beta X         chance of a wrong H0 (default 0.05)\n"
+    "  --sprt-min-pairs N    no answer before N completed pairs (default 40, least 10)\n"
     "  --seed S              base seed (default 1)\n"
     "  --threads T           workers (default 3)\n"
     "  --deck-dir DIR        deck lists (default decks)\n"
@@ -175,7 +192,8 @@ const char* kUsage =
 int main(int argc, char** argv) {
     std::string a_spec = "ismcts:50", b_spec = "random", deck_dir = "decks";
     int games = 100, pairs = 0, threads = 3;
-    bool games_set = false, pairs_set = false;
+    bool games_set = false, pairs_set = false, sprt_set = false, sprt_tuned = false;
+    SprtOptions sprt_options;
     uint64_t seed = 1;
     MatchFormat format = MatchFormat::BestOf1;
     try {
@@ -193,6 +211,23 @@ int main(int argc, char** argv) {
             } else if (k == "--pairs") {
                 pairs = static_cast<int>(parseWholeNumber(k, next(), 0, kMaxCount));
                 pairs_set = true;
+            } else if (k == "--sprt") {
+                const std::string v = next();
+                const auto comma = v.find(',');
+                if (comma == std::string::npos)
+                    throw std::invalid_argument("--sprt needs S0,S1, got '" + v + "'");
+                sprt_options.s0 = parseNumber(k, v.substr(0, comma));
+                sprt_options.s1 = parseNumber(k, v.substr(comma + 1));
+                sprt_set = true;
+            } else if (k == "--sprt-alpha") {
+                sprt_options.alpha = parseNumber(k, next());
+                sprt_tuned = true;
+            } else if (k == "--sprt-beta") {
+                sprt_options.beta = parseNumber(k, next());
+                sprt_tuned = true;
+            } else if (k == "--sprt-min-pairs") {
+                sprt_options.min_pairs = static_cast<int>(parseWholeNumber(k, next(), 0, kMaxCount));
+                sprt_tuned = true;
             } else if (k == "--seed") {
                 const long long v = parseWholeNumber(k, next());
                 if (v < 0) throw std::invalid_argument("--seed must be >= 0");
@@ -207,6 +242,10 @@ int main(int argc, char** argv) {
             throw std::invalid_argument("--games and --pairs cannot be used together");
         if (pairs_set && pairs < 1) throw std::invalid_argument("--pairs must be >= 1");
         if (games < 1) throw std::invalid_argument("--games must be >= 1");
+        if (sprt_set && !pairs_set) throw std::invalid_argument("--sprt needs --pairs");
+        if (sprt_tuned && !sprt_set)
+            throw std::invalid_argument("--sprt-alpha, --sprt-beta and --sprt-min-pairs need --sprt");
+        checkSprtOptions(sprt_options);
         if (threads < 1) throw std::invalid_argument("--threads must be >= 1");
     } catch (const std::exception& e) {
         std::cerr << "search_strength: " << e.what() << "\n" << kUsage;
@@ -241,11 +280,22 @@ int main(int argc, char** argv) {
     long a_miss = 0, b_miss = 0, a_re = 0, b_re = 0;
     std::vector<std::string> error_lines;
     std::vector<GameScore> per_game(static_cast<size_t>(n_games));
+    std::vector<char> ran(static_cast<size_t>(n_games), 0);  // finished or failed; under m
+    Sprt sprt(sprt_options);                                 // under m
+    std::atomic<bool> stop{false};
+    // Game g has run (with an error or without). Call with m held.
+    auto finished = [&](int g) {
+        ran[static_cast<size_t>(g)] = 1;
+        const size_t first = static_cast<size_t>(g - g % 2);
+        if (!sprt_set || !ran[first] || !ran[first + 1]) return;
+        if (sprt.record(first / 2, per_game[first], per_game[first + 1]) != SprtDecision::None)
+            stop = true;
+    };
     std::atomic<int> next_game{0};
     const auto t0 = std::chrono::steady_clock::now();
 
     auto worker = [&] {
-        for (int g = next_game++; g < n_games; g = next_game++) {
+        for (int g = next_game++; g < n_games && !stop; g = next_game++) {
             const int unit = pairs_set ? g / 2 : g;
             const uint64_t gs = mix(seed * 1000003u + static_cast<uint64_t>(unit));
             const size_t i = gs % decks.size();
@@ -285,6 +335,7 @@ int main(int argc, char** argv) {
                 ++errors;
                 if (error_lines.size() < 5)
                     error_lines.push_back("game " + std::to_string(g) + ": " + error);
+                finished(g);
                 continue;
             }
             a_sec += agent_a->seconds; a_dec += agent_a->decisions;
@@ -300,6 +351,7 @@ int main(int argc, char** argv) {
                     error_lines.push_back("game " + std::to_string(g) + " (" + paths[d1] + " v " +
                                           paths[d2] + ", seed " + std::to_string(engine_seed) +
                                           "): " + error.substr(0, 300));
+                finished(g);
                 continue;
             }
             ++done;
@@ -309,6 +361,7 @@ int main(int argc, char** argv) {
             a_score += sc;
             if (a_first_seat) { a_seat1 += sc; ++n_seat1; }
             if (engine.state().turn.starting_player == a_seat) { a_first += sc; ++n_first; }
+            finished(g);
         }
     };
     std::vector<std::thread> pool;
@@ -336,12 +389,24 @@ int main(int argc, char** argv) {
                 a_miss, per_dec(a_miss, a_searched), b_miss, per_dec(b_miss, b_searched),
                 a_re, per_dec(a_re, a_searched), b_re, per_dec(b_re, b_searched), wall);
     if (pairs_set) {
+        // Under --sprt, only the pairs the test used: games that were still
+        // running when it stopped depend on the thread count.
+        if (sprt_set) per_game.resize(2 * sprt.seen());
         const auto ps = summarizePairs(per_game);
         std::printf("pairs: complete=%d incomplete=%d (dropped) | A pairs W-L-T %d-%d-%d | "
                     "A pair score %.3f, paired 95%% CI [%.3f, %.3f], delta vs 0.5 %+.3f | "
                     "Wilson on pairs won [%.3f, %.3f]\n",
                     ps.complete, ps.incomplete, ps.won, ps.lost, ps.tied, ps.mean, ps.ci.lo,
                     ps.ci.hi, ps.mean - 0.5, ps.wilson.lo, ps.wilson.hi);
+    }
+    if (sprt_set) {
+        const char* answer = sprt.decision() == SprtDecision::H1   ? "H1"
+                             : sprt.decision() == SprtDecision::H0 ? "H0"
+                                                                   : "none";
+        std::printf("sprt: decision=%s after %d of at most %d pairs | H0 score %.3f, H1 score %.3f | "
+                    "LLR %.3f, bounds [%.3f, %.3f]\n",
+                    answer, sprt.tested(), pairs, sprt_options.s0, sprt_options.s1, sprt.llr(),
+                    sprt.lower(), sprt.upper());
     }
     for (const auto& l : error_lines) std::printf("  error: %s\n", l.c_str());
     return 0;

@@ -2,7 +2,8 @@
 /// @file search_strength_stats.h
 /// Pure helpers of tools/search_strength.cpp (unit-tested on their own in
 /// tests/test_search_strength_stats.cpp): the seat/deck layout of a game,
-/// Wilson's interval, and the per-pair summary of --pairs mode (spec §5.3).
+/// Wilson's interval, the per-pair summary of --pairs mode (spec §5.3), and
+/// the sequential test of --sprt.
 
 #include <algorithm>
 #include <cmath>
@@ -105,6 +106,117 @@ inline PairSummary summarizePairs(const std::vector<GameScore>& games) {
     }
     s.wilson = wilson(s.won + 0.5 * s.tied, s.complete);
     return s;
+}
+
+/// --sprt S0,S1: a sequential test of "A's mean pair score is S1" (H1)
+/// against "it is S0" (H0).
+struct SprtOptions {
+    double s0 = 0.5;
+    double s1 = 0.55;
+    double alpha = 0.05;  // chance of answering H1 when the score is S0
+    double beta = 0.05;   // chance of answering H0 when the score is S1
+    int min_pairs = 40;   // no answer before this many completed pairs
+};
+
+/// Throws std::invalid_argument on options the test is not defined for.
+inline void checkSprtOptions(const SprtOptions& o) {
+    // Written so that a NaN fails every check.
+    if (!(o.s0 >= 0 && o.s0 < o.s1 && o.s1 <= 1))
+        throw std::invalid_argument("--sprt needs 0 <= S0 < S1 <= 1");
+    if (!(o.alpha > 0 && o.alpha < 0.5) || !(o.beta > 0 && o.beta < 0.5))
+        throw std::invalid_argument("--sprt-alpha and --sprt-beta must be between 0 and 0.5");
+    // Below this the variance estimate is noise and the error rates do not hold.
+    if (o.min_pairs < 10) throw std::invalid_argument("--sprt-min-pairs must be >= 10");
+}
+
+enum class SprtDecision { None, H0, H1 };
+
+/// Generalized sequential probability ratio test on pair scores (normal
+/// approximation, variance estimated from the pairs seen, starting from a
+/// prior worth 10 pairs):
+///
+///     LLR = n (s1 - s0) (2 mean - s0 - s1) / (2 var)
+///
+/// H1 at LLR >= log((1 - beta) / alpha), H0 at LLR <= log(beta / (1 - alpha)).
+/// Games finish in any order on several threads, so finished pairs are held
+/// and tested one at a time in pair order: the answer, and the pair it comes
+/// at, depend on the seed only, not on the thread count, and slow games
+/// cannot bias the stop. A pair with an engine error is passed over. Nothing
+/// changes after a decision. Not thread-safe.
+class Sprt {
+public:
+    explicit Sprt(const SprtOptions& o)
+        : o_(o),
+          lower_((checkSprtOptions(o), std::log(o.beta / (1 - o.alpha)))),
+          upper_(std::log((1 - o.beta) / o.alpha)) {}
+
+    /// Pair `pair`'s two games have run. Returns the decision so far.
+    SprtDecision record(std::size_t pair, const GameScore& a, const GameScore& b) {
+        if (pair >= held_.size()) held_.resize(pair + 1);
+        held_[pair] = {true, a.done && b.done, (a.score + b.score) / 2.0};
+        while (decision_ == SprtDecision::None && seen_ < held_.size() && held_[seen_].ran)
+            test(held_[seen_++]);
+        return decision_;
+    }
+
+    SprtDecision decision() const { return decision_; }
+    double llr() const { return llr_; }
+    double lower() const { return lower_; }
+    double upper() const { return upper_; }
+    /// Pairs passed in order, errors included: the result covers pairs [0, seen).
+    std::size_t seen() const { return seen_; }
+    /// Of those, the ones that completed.
+    int tested() const { return n_; }
+
+private:
+    static constexpr double kPriorPairs = 10;
+    static constexpr double kPriorVariance = 0.125;
+
+    struct Held {
+        bool ran = false;
+        bool complete = false;
+        double score = 0;
+    };
+
+    void test(const Held& h) {
+        if (!h.complete) return;
+        ++n_;
+        const double d = h.score - mean_;  // Welford
+        mean_ += d / n_;
+        squares_ += d * (h.score - mean_);
+        // The variance of the first few pairs is often far too small (three
+        // ties in a row have none), which would settle the test on noise. So
+        // it starts as kPriorPairs pairs of two even, independent games and
+        // the pairs seen take over.
+        const double var = (squares_ + kPriorPairs * kPriorVariance) / (n_ + kPriorPairs);
+        llr_ = n_ * (o_.s1 - o_.s0) * (2 * mean_ - o_.s0 - o_.s1) / (2 * var);
+        if (n_ < o_.min_pairs) return;
+        if (llr_ >= upper_) decision_ = SprtDecision::H1;
+        else if (llr_ <= lower_) decision_ = SprtDecision::H0;
+    }
+
+    SprtOptions o_;
+    double lower_, upper_;
+    std::vector<Held> held_;
+    std::size_t seen_ = 0;
+    int n_ = 0;
+    double mean_ = 0, squares_ = 0, llr_ = 0;
+    SprtDecision decision_ = SprtDecision::None;
+};
+
+/// A finite decimal number and nothing after it, or throws
+/// std::invalid_argument naming the flag.
+inline double parseNumber(const std::string& flag, const std::string& v) {
+    std::size_t used = 0;
+    double x = 0;
+    try {
+        x = std::stod(v, &used);
+    } catch (const std::exception&) {
+        used = 0;
+    }
+    if (v.empty() || used != v.size() || !std::isfinite(x))
+        throw std::invalid_argument(flag + " needs a number, got '" + v + "'");
+    return x;
 }
 
 /// A whole decimal integer in [lo, hi]: optional '-', then digits only (no

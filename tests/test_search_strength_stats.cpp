@@ -1,13 +1,17 @@
 // tools/search_strength_stats.h: the --pairs layout (each agent plays both
 // seats and both decks within a pair), per-pair statistics (a pair counts
-// only when both games completed), Wilson, and the whole-number flag parser.
+// only when both games completed), Wilson, the --sprt sequential test, and the
+// number flag parsers.
 
 #include <gtest/gtest.h>
 
 #include "tools/search_strength_stats.h"
 
 #include <cmath>
+#include <limits>
+#include <random>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace riftbound::test::search_strength_stats {
@@ -100,6 +104,142 @@ TEST(SearchStrengthFlags, WholeNumbersOnly) {
     }
     EXPECT_THROW(parseWholeNumber("--pairs", "12x"), std::invalid_argument);
     EXPECT_THROW(parseWholeNumber("--games", ""), std::invalid_argument);
+}
+
+GameScore ok(double score) { return {true, score}; }
+
+/// Plays pairs whose two games A wins with chance p each, until a decision or
+/// `most` pairs.
+Sprt simulate(const SprtOptions& o, double p, int most, std::mt19937_64& rng) {
+    std::bernoulli_distribution win(p);
+    Sprt t(o);
+    for (int i = 0; i < most && t.decision() == SprtDecision::None; ++i) {
+        const double a = win(rng), b = win(rng);
+        t.record(static_cast<std::size_t>(i), ok(a), ok(b));
+    }
+    return t;
+}
+
+TEST(SearchStrengthSprt, LlrMatchesTheFormula) {
+    SprtOptions o;
+    o.s0 = 0.5;
+    o.s1 = 0.6;
+    Sprt t(o);
+    t.record(0, ok(1), ok(1));  // 1
+    t.record(1, ok(1), ok(0));  // 0.5
+    t.record(2, ok(0), ok(0));  // 0
+    t.record(3, ok(1), ok(1));  // 1
+    // mean 0.625, squared deviations 0.6875; variance (0.6875 + 10 * 0.125) / 14.
+    const double var = 1.9375 / 14;
+    EXPECT_NEAR(t.llr(), 4 * 0.1 * (1.25 - 1.1) / (2 * var), 1e-12);
+    EXPECT_NEAR(t.upper(), std::log(19.0), 1e-12);
+    EXPECT_NEAR(t.lower(), -std::log(19.0), 1e-12);
+    EXPECT_EQ(t.tested(), 4);
+    EXPECT_EQ(t.decision(), SprtDecision::None);
+}
+
+TEST(SearchStrengthSprt, NoAnswerBeforeMinPairsAndNoneAfterTheDecision) {
+    SprtOptions o;
+    o.min_pairs = 10;
+    Sprt t(o);
+    for (std::size_t p = 0; p < 9; ++p)
+        EXPECT_EQ(t.record(p, ok(1), ok(1)), SprtDecision::None);
+    EXPECT_EQ(t.record(9, ok(1), ok(1)), SprtDecision::H1);
+    for (std::size_t p = 10; p < 200; ++p) t.record(p, ok(0), ok(0));
+    EXPECT_EQ(t.decision(), SprtDecision::H1);
+    EXPECT_EQ(t.tested(), 10);
+    EXPECT_EQ(t.seen(), 10u);
+}
+
+TEST(SearchStrengthSprt, TheOrderPairsFinishInDoesNotMatter) {
+    std::mt19937_64 rng(7);
+    std::bernoulli_distribution win(0.6);
+    std::vector<std::pair<GameScore, GameScore>> pairs;
+    for (int i = 0; i < 600; ++i) {
+        const double a = win(rng), b = win(rng);
+        pairs.push_back({ok(a), ok(b)});
+    }
+    Sprt in_order{SprtOptions{}}, shuffled{SprtOptions{}};
+    for (std::size_t p = 0; p < pairs.size(); ++p)
+        in_order.record(p, pairs[p].first, pairs[p].second);
+    ASSERT_EQ(in_order.decision(), SprtDecision::H1);
+    // Blocks of 50 finishing last pair first.
+    for (std::size_t block = 0; block < pairs.size(); block += 50)
+        for (std::size_t k = 50; k-- > 0;)
+            shuffled.record(block + k, pairs[block + k].first, pairs[block + k].second);
+    EXPECT_EQ(shuffled.decision(), in_order.decision());
+    EXPECT_EQ(shuffled.tested(), in_order.tested());
+    EXPECT_DOUBLE_EQ(shuffled.llr(), in_order.llr());
+}
+
+TEST(SearchStrengthSprt, AnErrorPairIsPassedOver) {
+    Sprt t{SprtOptions{}};
+    t.record(0, ok(1), ok(1));
+    t.record(1, ok(1), {false, 0});
+    EXPECT_EQ(t.seen(), 2u);
+    EXPECT_EQ(t.tested(), 1);
+    t.record(2, ok(1), ok(0));
+    EXPECT_EQ(t.seen(), 3u);
+    EXPECT_EQ(t.tested(), 2);
+}
+
+TEST(SearchStrengthSprt, WrongAnswersStayNearAlphaAndBeta) {
+    SprtOptions o;
+    std::mt19937_64 rng(12345);
+    const int runs = 2000;
+    int wrong_h1 = 0, wrong_h0 = 0;
+    for (int i = 0; i < runs; ++i) {
+        wrong_h1 += simulate(o, o.s0, 20000, rng).decision() != SprtDecision::H0;
+        wrong_h0 += simulate(o, o.s1, 20000, rng).decision() != SprtDecision::H1;
+    }
+    // 5% asked for; the slack is for the sampling error of 2000 runs.
+    EXPECT_LE(wrong_h1, runs * 7 / 100);
+    EXPECT_LE(wrong_h0, runs * 7 / 100);
+}
+
+TEST(SearchStrengthSprt, WrongAnswersStayBoundedWhenMostPairsTie) {
+    // Close agents split most pairs, so the first pairs can show no variance
+    // at all. The fewest pairs allowed is the hardest case.
+    SprtOptions o;
+    o.min_pairs = 10;
+    std::mt19937_64 rng(4242);
+    std::uniform_real_distribution<double> u(0, 1);
+    const int runs = 2000;
+    for (const double truth : {o.s0, o.s1}) {
+        const double ties = 0.8, a_wins = (truth - ties / 2) / (1 - ties);
+        const SprtDecision right = truth == o.s1 ? SprtDecision::H1 : SprtDecision::H0;
+        int wrong = 0;
+        for (int i = 0; i < runs; ++i) {
+            Sprt t(o);
+            for (std::size_t p = 0; p < 20000 && t.decision() == SprtDecision::None; ++p) {
+                const double x = u(rng) < ties ? 0.5 : u(rng) < a_wins ? 1.0 : 0.0;
+                t.record(p, ok(x), ok(x));
+            }
+            wrong += t.decision() != right;
+        }
+        EXPECT_LE(wrong, runs * 7 / 100) << "true score " << truth;
+    }
+}
+
+TEST(SearchStrengthSprt, RejectsOptionsItIsNotDefinedFor) {
+    const auto bad = [](double s0, double s1, double alpha, double beta, int min_pairs) {
+        EXPECT_THROW(checkSprtOptions({s0, s1, alpha, beta, min_pairs}), std::invalid_argument);
+    };
+    EXPECT_NO_THROW(checkSprtOptions({0.5, 0.55, 0.05, 0.05, 40}));
+    bad(0.55, 0.5, 0.05, 0.05, 40);
+    bad(0.5, 0.5, 0.05, 0.05, 40);
+    bad(-0.1, 0.5, 0.05, 0.05, 40);
+    bad(0.5, 1.1, 0.05, 0.05, 40);
+    bad(0.5, 0.55, 0, 0.05, 40);
+    bad(0.5, 0.55, 0.05, 0.5, 40);
+    bad(0.5, 0.55, 0.05, 0.05, 9);
+    bad(std::numeric_limits<double>::quiet_NaN(), 0.55, 0.05, 0.05, 40);
+}
+
+TEST(SearchStrengthFlags, ParsesNumbers) {
+    EXPECT_DOUBLE_EQ(parseNumber("--sprt", "0.55"), 0.55);
+    for (const char* v : {"", "abc", "0.5x", "0.5 ", "nan", "inf"})
+        EXPECT_THROW(parseNumber("--sprt", v), std::invalid_argument) << "'" << v << "'";
 }
 
 TEST(SearchStrengthFlags, RejectsSpaceAndPlusAndOutOfRange) {
