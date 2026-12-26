@@ -86,6 +86,8 @@ public:
     static bool has(const std::vector<Intent>& legal, IntentType t) {
         return std::any_of(legal.begin(), legal.end(), [t](const Intent& i) { return i.type == t; });
     }
+    // Returns a pointer into `legal`: a temporary list would leave it dangling.
+    static const Intent* playOf(const std::vector<Intent>&& legal, GameObjectId card) = delete;
     static const Intent* playOf(const std::vector<Intent>& legal, GameObjectId card) {
         for (const auto& i : legal)
             if (i.card == card && (i.type == IntentType::PlayCard || i.type == IntentType::PlayActionCard ||

@@ -1501,6 +1501,8 @@ protected:
         s().battlefields[bf].controller = controller;
         return id;
     }
+    // Returns a pointer into `actions`: a temporary list would leave it dangling.
+    static const Intent* paidPlay(const std::vector<Intent>&& actions, GameObjectId card) = delete;
     static const Intent* paidPlay(const std::vector<Intent>& actions, GameObjectId card) {
         for (const auto& a : actions)
             if (a.type == IntentType::PlayCard && a.card == card && a.pay_location_cost) return &a;
@@ -1518,8 +1520,8 @@ TEST_F(VendettaLastCardsTest, DragonRoost_ADragonMayPayToBePlayedThere) {
     auto plain = cardInHand(P1, kFieldMusicians);
     s().player(P1).rune_pool.energy = 4;
 
-    EXPECT_EQ(paidPlay(engine_->generateLegalActions(), dragon), nullptr)
-        << "not without the [A][A]";
+    const auto unpaid = engine_->generateLegalActions();
+    EXPECT_EQ(paidPlay(unpaid, dragon), nullptr) << "not without the [A][A]";
     rune(P1, Domain::Fury); rune(P1, Domain::Calm);
     const auto actions = engine_->generateLegalActions();
     const Intent* offer = paidPlay(actions, dragon);
