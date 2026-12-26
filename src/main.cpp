@@ -1138,8 +1138,10 @@ int main(int argc, char* argv[]) {
         events.on_card_looked_at.connect([s = server.get()](const CardLookedAtEvent& e) {
             s->notifyCardLookedAt(e);
         });
+        events.on_chain_item_finalized.connect(
+            [s = server.get()](const ChainItemFinalizedEvent& e) { s->notifyChainItemFinalized(e); });
         events.on_chain_item_resolved.connect(
-            [s = server.get()](const ChainItemResolvedEvent&) { s->notifyChainItemResolved(); });
+            [s = server.get()](const ChainItemResolvedEvent& e) { s->notifyChainItemResolved(e.item); });
 
         // Stream engine log events into the UI log panel. (The server
         // drops them when it is withholding hidden information.)

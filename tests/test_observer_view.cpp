@@ -59,8 +59,11 @@ protected:
         registry_->loadAll();
         db_ = new CardDB();
         db_->buildFromClasses(*registry_);
-        builder_ = new RandomDeckBuilder(*db_);
-        model_ = new DeckModel(*db_);
+        // The pool and the random decks are judged on the Radiance ban list,
+        // the list in effect, named rather than read from the clock: a later
+        // ban list changes these games only when this line changes.
+        builder_ = new RandomDeckBuilder(*db_, CardDef::kRadianceBanListDate);
+        model_ = new DeckModel(*db_, CardDef::kRadianceBanListDate);
         for (const auto& entry : std::filesystem::directory_iterator(deckDir()))
             if (entry.path().extension() == ".txt") lists_.push_back(entry.path().string());
         std::sort(lists_.begin(), lists_.end());

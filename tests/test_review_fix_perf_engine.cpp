@@ -225,9 +225,14 @@ TEST(PerfEngineLog, AQuietStretchBuildsNothingAndIsStillCounted) {
     EXPECT_EQ(bus.lineStamp(), stamp_before + 3);
 }
 
+// The games below must be long: the bars on lines heard, lines compared and
+// decisions are what make them mean something. They play frozen copies of
+// decks/fiora.txt and decks/yi_rebuild.txt (as of #56), not the lists in decks/,
+// which change whenever a ban or a deck fix does. #56 changed those lists and
+// shortened a game under the 1000-line bar (#67). A copy changes only here.
 std::string deckFile(const char* name) {
     const char* root = std::getenv("RIFTBOUND_ROOT");
-    return std::string(root ? root : "..") + "/decks/" + name;
+    return std::string(root ? root : "..") + "/tests/fixtures/decks/" + name;
 }
 
 class PerfEngineGame : public ::testing::Test {
@@ -238,9 +243,9 @@ protected:
         db_ = new CardDB();
         db_->buildFromClasses(*registry_);
         deck1_ = new DeckSubmission(
-            DeckValidator::loadFromDeckList(deckFile("fiora.txt"), *db_));
+            DeckValidator::loadFromDeckList(deckFile("perf_engine_fiora.txt"), *db_));
         deck2_ = new DeckSubmission(
-            DeckValidator::loadFromDeckList(deckFile("yi_rebuild.txt"), *db_));
+            DeckValidator::loadFromDeckList(deckFile("perf_engine_yi.txt"), *db_));
     }
     static void TearDownTestSuite() {
         delete deck2_; delete deck1_; delete db_; delete registry_;
@@ -329,7 +334,8 @@ TEST_F(PerfEngineGame, AListenerAttachedInMidGameIsHandedWhatOneAttachedFromTheS
 // #56 (2026-11-30) dropped cards banned from 2026-11-23 from fiora.txt and
 // yi_rebuild.txt. The same seeds then play different legal games, and
 // seed 5 shortened to 811 lines, under the per-game bar. Seed 2 (1700
-// lines on the current lists) replaces it; seed 42 (1332 lines) stays.
+// lines on those lists, now frozen as the fixture copies) replaces it; seed
+// 42 (1332 lines) stays.
 TEST_F(PerfEngineGame, AGameIsTheSameWithAndWithoutAListener) {
     for (const uint64_t seed : {2u, 42u}) {
         Game heard_game(seed, seed + 100);

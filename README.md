@@ -111,6 +111,9 @@ cmake --build build
 # Run unit tests
 RIFTBOUND_ROOT=. ./build/riftbound_tests
 
+# Full verification, as CI runs it (build, both test binaries, golden, CR cites)
+scripts/verify.sh            # --jobs N, --build-dir DIR, --ccache
+
 # Play random vs MCTS (single game, stdout + HTML replay)
 ./build/riftbound \
     --agent1 random --agent2 mcts:sims=50 \
