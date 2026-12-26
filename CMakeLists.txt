@@ -984,6 +984,10 @@ if(Python3_Interpreter_FOUND)
                 --root ${PROJECT_SOURCE_DIR})
     add_test(NAME cr_citations_selftest
         COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/scripts/test_check_cr_citations.py)
+    # scripts/search_gate.py: its pass/fail rule, report parser and the deck
+    # pins of configs/search_gate.json (docs/search-gate.md).
+    add_test(NAME search_gate_selftest
+        COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/scripts/test_search_gate.py)
 endif()
 
 # One card table per process (plan item 9.E3): a game with a search agent in
