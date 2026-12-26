@@ -5,6 +5,7 @@
 #include "core/events.h"
 #include "engine/effect_executor.h"
 #include <algorithm>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -21,34 +22,42 @@ public:
         return FinalizeChoice::No;
     }
     bool hasLegalTargets(const GameState& state, PlayerId player) const override {
-        for (const auto& bf : state.battlefields) {
-            for (const auto& [id, obj] : state.objects.atLocation(LocationId{BattlefieldLocation{bf.id}}))
-                if (obj.isUnit() && obj.controller != player) return true;
-        }
+        for (const auto& bf : state.battlefields)
+            if (enemyAt(state, bf, player)) return true;
         return false;
     }
     void onResolve(CardContext& ctx, const std::vector<GameObjectId>&) override {
+        // One mode per battlefield, occupied or not (the mask leaves out the
+        // others): the answer is given as the spell is played and read as it
+        // resolves, and an index into the occupied ones alone would name
+        // another battlefield, or none, once a response empties one.
+        const auto& bfs = ctx.state.battlefields;
+        const int n = static_cast<int>(std::min<size_t>(bfs.size(), 32));
         std::vector<std::string> labels;
-        std::vector<int> idx;
-        for (int i = 0; i < static_cast<int>(ctx.state.battlefields.size()); ++i) {
-            const auto& bf = ctx.state.battlefields[i];
-            bool occ = false;
-            for (auto& [id, obj] : ctx.state.objects.atLocation(LocationId{BattlefieldLocation{bf.id}}))
-                if (obj.isUnit() && obj.controller != ctx.controller) occ = true;
-            if (!occ) continue;
-            labels.push_back(battlefieldLabel(ctx.state, bf));
-            idx.push_back(i);
+        uint32_t occupied = 0;
+        for (int i = 0; i < n; ++i) {
+            labels.push_back(battlefieldLabel(ctx.state, bfs[i]));
+            if (enemyAt(ctx.state, bfs[i], ctx.controller)) occupied |= 1u << i;
         }
-        if (labels.empty()) { if (finalizingChoices(ctx)) return; return; }
-        int mode = pickMode(ctx, "Rally for War: an occupied enemy battlefield", static_cast<int>(labels.size()), labels);
-        if (mode < 0) return;
-        if (finalizingChoices(ctx)) return;
-        auto loc = LocationId{BattlefieldLocation{ctx.state.battlefields[idx[mode]].id}};
-        for (int n = 0; n < 3; ++n)
+        const int mode = pickMode(ctx, "Rally for War: an occupied enemy battlefield", n, labels,
+                                  occupied);
+        if (mode == -1) return;               // waiting for the agent
+        if (finalizingChoices(ctx)) return;   // choices end here (CR 355)
+        if (mode < 0 || mode >= n) return;
+        // No longer occupied: the target is illegal and unaffected (CR 359.3.e.5).
+        if (!(occupied & (1u << mode))) return;
+        const auto loc = LocationId{BattlefieldLocation{bfs[mode].id}};
+        for (int k = 0; k < 3; ++k)
             ctx.executor.createToken(ctx.controller, CardType::Unit, "Recruit", 1, {"Recruit"}, {}, loc);
     }
 
 private:
+    static bool enemyAt(const GameState& state, const BattlefieldState& bf, PlayerId player) {
+        for (const auto& [id, obj] : state.objects.atLocation(LocationId{BattlefieldLocation{bf.id}}))
+            if (obj.isUnit() && obj.controller != player) return true;
+        return false;
+    }
+
     const CardDef def_ = [] {
         CardDef d;
         d.id = 1087;
