@@ -41,6 +41,17 @@ struct IsMctsSearchOptions {
     double dirichlet_alpha = 0.0;
     double dirichlet_fraction = 0.0;
 
+    /// 0 (default): a leaf is scored where the simulation leaves the tree.
+    /// N >= 1: from there ScriptedAgent plays both seats until N turns have
+    /// ended, counting the turn of the decision searched, and the evaluator
+    /// scores that position. Every leaf of a search is then scored at the
+    /// same moment, instead of partway through whichever line reached it.
+    /// Off because it did not help (2026-12-26, alpha:sims=50 with it against
+    /// without, equal simulations, search_strength --sprt 0.5,0.55): N=1
+    /// scored 0.510 over 350 pairs, N=2 0.495 over 199, both H0, at 1.3x and
+    /// 1.7x the time per simulation.
+    int playout_turns = 0;
+
     // Gumbel only (ignored by UCT/PUCT):
     /// Max considered root actions. 0 (default) = min(16, max(1, sims / 2));
     /// either way capped at |U| (`gumbelConsideredCount`).

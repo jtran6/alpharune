@@ -72,6 +72,16 @@
 /// Like the prior itself the fill is a function of the live options and of
 /// the first world only.
 ///
+/// **Playouts (`playout_turns = N`, any rule).** A leaf is played on by
+/// ScriptedAgent for both seats to the first decision after N turn ends,
+/// counted from the root's turn, and scored there. The leaf's prior is read
+/// before the playout. A playout only reads and advances the simulation's own
+/// world, so it knows no more than the world does, and it draws nothing from
+/// the search RNG. It gives up after kMaxPlayoutSteps decisions (a board
+/// flooded with tokens) and scores the position it is in. Under Gumbel the
+/// root's v_hat is the first simulation's result, not world_0's static value:
+/// both sides of the completed Q are then values of the same moment.
+///
 /// **Dirichlet root noise (PUCT).** When `dirichlet_fraction > 0`,
 /// `dirichlet_alpha > 0` and |E ∪ O| > 1, the root prior becomes
 /// (1 - eps) P + eps * eta with eta ~ Dirichlet(alpha), drawn from the
@@ -156,6 +166,9 @@ int gumbelConsideredCount(const IsMctsSearchOptions& options, int num_options);
 
 class IsMctsSearch {
 public:
+    /// Decisions one playout may take. Ordinary turns take a few dozen.
+    static constexpr int kMaxPlayoutSteps = 200;
+
     /// Makes the world of one simulation, at the root's decision.
     using WorldMaker = std::function<std::unique_ptr<openspiel::RiftboundState>()>;
 
@@ -198,6 +211,9 @@ private:
     Key keyOf(const ::open_spiel::State& state) const;
     void simulateRoot(openspiel::RiftboundState& world, const std::vector<Intent>& live_legal);
     std::vector<double> simulate(::open_spiel::State& state);
+    /// The value of a leaf: `evaluator_` on it, after the playout if one is
+    /// asked for (which advances `state`).
+    std::vector<double> leafValue(::open_spiel::State& state);
     ::open_spiel::Action selectUct(const Node& node,
                                    const std::vector<::open_spiel::Action>& legal);
     ::open_spiel::Action selectPuct(const Node& node,
@@ -231,6 +247,7 @@ private:
     std::shared_ptr<::open_spiel::algorithms::Evaluator> evaluator_;
     IsMctsSearchOptions options_;
     ::open_spiel::Player root_player_ = 0;
+    int root_turn_ = 0;   // turn_number of the decision searched
     std::map<Key, Node> nodes_;
     std::map<int, Child> root_;          // by index into the live legal list
     std::map<int, double> root_prior_;   // PUCT: by live index, after noise

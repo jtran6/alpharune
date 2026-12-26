@@ -18,7 +18,7 @@
 ///                       leaves scored by RiftboundHeuristicEvaluator (no rollout)
 ///   ismcts:sims=N[,world=sampled|perfect][,det=uniform|weighted]
 ///                     [,select=uct|puct|gumbel][,c=X][,m=N][,c_visit=X]
-///                     [,c_scale=X][,gscale=X][,nonroot=deterministic|puct]
+///                     [,c_scale=X][,gscale=X][,nonroot=deterministic|puct][,playout=N]
 ///                     — information-set MCTS: our IsMctsSearch (the ISMCTSBot
 ///                       algorithm, reproducible for a seed), same evaluator.
 ///                       world=sampled (default) is honest: each simulation
@@ -362,6 +362,7 @@ int main(int argc, char* argv[]) {
         "  ismcts:sims=N[,world=sampled|perfect][,det=uniform|weighted]\n"
         "                    [,select=uct|puct|gumbel][,c=X][,m=N][,c_visit=X]\n"
         "                    [,c_scale=X][,gscale=X][,nonroot=deterministic|puct]\n"
+        "                    [,playout=N]\n"
         "                    Information-set MCTS: the engine's own search\n"
         "                    (the algorithm of OpenSpiel's ISMCTSBot, made\n"
         "                    reproducible for a fixed seed), same N and\n"
@@ -376,7 +377,9 @@ int main(int argc, char* argv[]) {
         "                    select=uct (c=2) mixes actions with at least\n"
         "                    three quarters of the leader's visits; a clear\n"
         "                    best is played outright. select=puct stays\n"
-        "                    available with the same c default. world=perfect\n"
+        "                    available with the same c default. playout=N\n"
+        "                    (0 = off, the default) plays each line on to the\n"
+        "                    end of N turns before scoring it. world=perfect\n"
         "                    searches copies of the real game and sees hidden\n"
         "                    cards. The mix only chooses among legal actions.\n"
         "                    Caveat for both: a god-mode edit bypasses the\n"

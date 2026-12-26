@@ -20,6 +20,8 @@
 //                                 Sequential-Halving budget with scripted
 //                                 worlds that hide candidates, determinism,
 //                                 gumbel_scale = 0, option validation.
+//   IsMctsPlayoutTest             playout_turns: the same leak test and RNG
+//                                 draws, and every leaf scored at the horizon.
 //   SelfPlayV3HonestAndDeterministicTest
 //                                 one game with check_worlds, det=weighted,
 //                                 mcts_sims=8: no WorldSampler::check
@@ -1073,6 +1075,103 @@ TEST(IsMctsGumbelSearchTest, DrawsExactlyTwoPerWorldPlusOnePerRootOption) {
         return checked < 4;
     });
     EXPECT_GE(checked, 3);
+}
+
+// ─── IsMctsPlayoutTest ─────────────────────────────────────────────────────
+
+TEST(IsMctsPlayoutTest, HiddenCardsDoNotChangeTheSearchAndItDrawsNothingExtra) {
+    auto game = loadTournamentGame(4242);
+    ASSERT_NE(game, nullptr);
+    const CardDB& db = dbOf(*game);
+    const WorldSampler sampler(db, realPrior(db));
+    const WorldSampler variant_sampler(db, realPrior(db));
+    const int sims = 16;
+    int compared = 0;
+    for (int turns : {1, 2}) {
+        int here = 0;
+        forEachDecision(*game, 11, 400, [&](int n, const RiftboundState& rb) {
+            if (n % 9 != 0) return true;
+            const PlayerId observer = pidOf(rb.CurrentPlayer());
+            const uint64_t s = 700000 + static_cast<uint64_t>(n);
+            const std::vector<Intent> live = rb.legalIntents();
+            auto opts = gumbelOptions(sims);
+            opts.playout_turns = turns;
+            VariantWorlds real{rb, observer, db, &sampler, 0, false};
+            IsMctsSearch search(s, std::make_shared<ProbeEvaluator>(), opts);
+            const SearchSummary a =
+                search.step([&]() { return real.make(search.rng()); }, live);
+            VariantWorlds variant{rb, observer, db, &variant_sampler, s ^ 0xABCDEFull, true};
+            const SearchSummary b =
+                searchVariant(variant, live, std::make_shared<ProbeEvaluator>(), opts, s);
+            if (variant.changed == 0) return true;
+            const std::string where =
+                "playout " + std::to_string(turns) + " decision " + std::to_string(n);
+            EXPECT_TRUE(sameSummary(a, b)) << where << ": depends on cards "
+                                           << toString(observer) << " cannot see";
+            expectGumbelInvariants(a, opts, live.size(), where);
+            std::mt19937_64 reference(s);
+            reference.discard(static_cast<unsigned long long>(2 * sims + countPositive(a.prior)));
+            EXPECT_TRUE(search.rng() == reference) << where << ": the playouts drew from the RNG";
+            ++compared;
+            return ++here < 6;
+        });
+    }
+    EXPECT_GE(compared, 8);
+}
+
+/// Notes the turn of every position it is asked to score.
+class TurnEvaluator : public ProbeEvaluator {
+public:
+    std::vector<double> Evaluate(const ::open_spiel::State& state) override {
+        turns.push_back(rbOf(state).engineState().turn.turn_number);
+        return ProbeEvaluator::Evaluate(state);
+    }
+    std::vector<int> turns;
+};
+
+TEST(IsMctsPlayoutTest, EveryLeafIsScoredOnceTheTurnsHaveEnded) {
+    auto game = loadTournamentGame(99);
+    ASSERT_NE(game, nullptr);
+    const WorldSampler sampler(dbOf(*game), realPrior(dbOf(*game)));
+    int checked = 0;
+    forEachDecision(*game, 31, 600, [&](int n, const RiftboundState& rb) {
+        const std::vector<Intent> live = rb.legalIntents();
+        if (live.size() < 3 || n % 5 != 0) return true;
+        const PlayerId observer = pidOf(rb.CurrentPlayer());
+        const int now = rb.engineState().turn.turn_number;
+        for (const bool gumbel : {true, false}) {
+            for (int turns : {1, 2}) {
+                IsMctsSearchOptions opts = gumbelOptions(16);
+                if (!gumbel) opts.policy = SelectionPolicy::UCT;
+                opts.playout_turns = turns;
+                auto evaluator = std::make_shared<TurnEvaluator>();
+                IsMctsSearch search(5000 + static_cast<uint64_t>(n), evaluator, opts);
+                DeterminizedWorlds worlds(&sampler);
+                search.step([&]() { return worlds.make(rb, observer, search.rng()); }, live);
+                // Gumbel also scores world_0 as it stands, for the root prior.
+                const size_t first = gumbel ? 1 : 0;
+                EXPECT_GT(evaluator->turns.size(), first);
+                for (size_t k = first; k < evaluator->turns.size(); ++k)
+                    EXPECT_GE(evaluator->turns[k], now + turns)
+                        << "decision " << n << " leaf " << k << (gumbel ? " gumbel" : " uct");
+            }
+        }
+        return ++checked < 5;
+    });
+    EXPECT_GE(checked, 3);
+}
+
+TEST(IsMctsPlayoutTest, OptionsAreChecked) {
+    IsMctsSearchOptions bad = gumbelOptions(8);
+    bad.playout_turns = -1;
+    EXPECT_THROW(IsMctsSearch(1, std::make_shared<ProbeEvaluator>(), bad), std::invalid_argument);
+    EXPECT_EQ(parseSearchAgentSpec("alpha").playout, 0);
+    EXPECT_EQ(searchOptionsFromSpec(parseSearchAgentSpec("alpha"), true).playout_turns, 0);
+    EXPECT_EQ(searchOptionsFromSpec(parseSearchAgentSpec("ismcts:sims=8,playout=2"), true)
+                  .playout_turns, 2);
+    for (const char* spec : {"alpha:playout=-1", "alpha:playout=5", "alpha:playout=x",
+                             "mcts:sims=5,playout=1", "alpha:playout=1,model=/tmp/x.pt"})
+        EXPECT_THROW(parseSearchAgentSpec(spec), std::invalid_argument) << spec;
 }
 
 TEST(IsMctsGumbelSearchTest, NoNoiseMakesTheSearchIndependentOfTheSeed) {

@@ -19,7 +19,7 @@ bool searchAgentTakesWorld(const std::string& kind) {
 
 namespace {
 
-bool isIntKey(const std::string& key) { return key == "sims" || key == "m"; }
+bool isIntKey(const std::string& key) { return key == "sims" || key == "m" || key == "playout"; }
 
 bool isDoubleKey(const std::string& key) {
     return key == "c" || key == "c_visit" || key == "c_scale" || key == "gscale";
@@ -113,13 +113,13 @@ SearchAgentSpec parseSearchAgentSpec(const std::string& s) {
                 (world_kind && (key == "world" || key == "det" || key == "det_region" ||
                                 key == "select" || key == "c" || key == "m" ||
                                 key == "c_visit" || key == "c_scale" || key == "gscale" ||
-                                key == "nonroot")) ||
+                                key == "nonroot" || key == "playout")) ||
                 (out.kind == "alpha" && key == "model");
             if (!known || eq == std::string::npos) {
                 std::string expected = world_kind
                     ? " Expected sims=N, world=sampled|perfect, det=uniform|weighted, "
                       "det_region=CODES, select=uct|puct|gumbel, c=X, or the Gumbel "
-                      "keys m=, c_visit=, c_scale=, gscale=, nonroot=."
+                      "keys m=, c_visit=, c_scale=, gscale=, nonroot=, or playout=N."
                     : " Expected sims=N.";
                 if (out.kind == "alpha") expected += " alpha also takes model=PATH.";
                 if (!world_kind && (key == "det" || key == "det_region"))
@@ -184,6 +184,12 @@ SearchAgentSpec parseSearchAgentSpec(const std::string& s) {
                 if (key == "sims") {
                     out.sims = n;
                     out.sims_set = true;
+                } else if (key == "playout") {
+                    if (n < 0 || n > 4)
+                        throw std::invalid_argument("Agent spec '" + s +
+                                                    "': playout must be 0 to 4 turns, got '" +
+                                                    val + "'.");
+                    out.playout = n;
                 } else {
                     if (n < 0)
                         throw std::invalid_argument("Agent spec '" + s +
@@ -241,6 +247,9 @@ SearchAgentSpec parseSearchAgentSpec(const std::string& s) {
             "Agent spec '" + s +
             "': c= is UCT's exploration constant or PUCT's c_puct "
             "(it needs select=uct or select=puct).");
+    if (out.playout > 0 && !out.model.empty())
+        throw std::invalid_argument("Agent spec '" + s +
+                                    "': playout= cannot be combined with model=.");
     if (out.kind == "alpha" && !out.sims_set) out.sims = kDefaultAlphaSims;
     if (out.sims <= 0)
         throw std::invalid_argument("Agent '" + out.kind +

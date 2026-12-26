@@ -722,6 +722,7 @@ IsMctsSearchOptions searchOptionsFromSpec(const SearchAgentSpec& spec, bool root
     o.gumbel_c_scale = spec.gumbel_c_scale;
     o.gumbel_scale = spec.gumbel_scale;
     o.gumbel_nonroot = parseGumbelNonRoot(spec.gumbel_nonroot);
+    o.playout_turns = spec.playout;
     return o;
 }
 

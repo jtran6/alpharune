@@ -53,7 +53,8 @@ struct SearchSummary {
     std::vector<double> completed_q;
     std::vector<double> gumbel;
     std::vector<char> considered;
-    /// Gumbel: v_hat, world_0's value for the deciding player.
+    /// Gumbel: v_hat, world_0's value for the deciding player (with
+    /// playouts, the first simulation's result).
     double root_value_hat = 0.0;
     /// Gumbel: simulations whose world offered no candidate still in the
     /// halving (consumed, no root visit), and simulations given to another

@@ -4,6 +4,7 @@
 #include "agents/determinizer.h"
 #include "agents/friendly_harm.h"
 #include "agents/gumbel.h"
+#include "agents/scripted_agent.h"
 #include "core/game_state.h"
 #include "openspiel/action_vocab.h"
 #include "openspiel/riftbound_game.h"
@@ -166,6 +167,8 @@ IsMctsSearch::IsMctsSearch(uint64_t seed,
                            IsMctsSearchOptions options)
     : rng_(seed), evaluator_(std::move(evaluator)), options_(options) {
     if (!evaluator_) throw std::invalid_argument("IsMctsSearch: null evaluator");
+    if (options_.playout_turns < 0)
+        throw std::invalid_argument("IsMctsSearch: playout_turns must be >= 0");
     if (options_.policy == SelectionPolicy::Gumbel) {
         // != 0 also rejects NaN (NaN > 0 is false).
         if (options_.dirichlet_fraction != 0.0)
@@ -319,6 +322,7 @@ void IsMctsSearch::simulateRoot(openspiel::RiftboundState& world,
     if (world.IsTerminal()) return;
     const ::open_spiel::Player player = world.CurrentPlayer();
     root_player_ = player;
+    root_turn_ = world.engineState().turn.turn_number;
     const std::vector<Intent> intents = world.legalIntents();   // a copy: valid past ApplyAction
     const std::vector<int> ids = openspiel::actionIds(intents, world.engineState());
     // Empty friendly-harm lines stay in the engine's legal list and are
@@ -590,6 +594,8 @@ void IsMctsSearch::backUpRoot(openspiel::RiftboundState& world, ::open_spiel::Ac
     world.ApplyAction(action);
     const std::vector<double> returns = simulate(world);
     root_[index].return_sum += returns[player];
+    if (options_.playout_turns > 0 && root_.size() == 1 && root_[index].visits == 1)
+        root_value_hat_ = returns[player];
     root_score_valid_ = false;
 }
 
@@ -659,6 +665,27 @@ int IsMctsSearch::selectRootUct(const std::map<int, ::open_spiel::Action>& offer
     return candidates[candidates.size() == 1 ? 0 : dist(rng_)];
 }
 
+std::vector<double> IsMctsSearch::leafValue(::open_spiel::State& state) {
+    auto* world = options_.playout_turns > 0
+                      ? dynamic_cast<openspiel::RiftboundState*>(&state) : nullptr;
+    const openspiel::RiftboundGame* game = nullptr;
+    if (world) game = dynamic_cast<const openspiel::RiftboundGame*>(world->GetGame().get());
+    if (game) {
+        const ScriptedAgent policy(game->cardDb());
+        for (int step = 0; step < kMaxPlayoutSteps; ++step) {
+            if (world->IsTerminal()) break;
+            const GameState& now = world->engineState();
+            if (now.turn.turn_number >= root_turn_ + options_.playout_turns) break;
+            const std::vector<Intent>& legal = world->legalIntents();
+            const int pick = policy.selectIndex(now, legal);
+            if (pick < 0) break;
+            world->ApplyAction(openspiel::actionIds(legal, now)[static_cast<size_t>(pick)]);
+        }
+        if (world->IsTerminal()) return world->Returns();
+    }
+    return evaluator_->Evaluate(state);
+}
+
 std::vector<double> IsMctsSearch::simulate(::open_spiel::State& state) {
     if (state.IsTerminal()) return state.Returns();
 
@@ -674,9 +701,15 @@ std::vector<double> IsMctsSearch::simulate(::open_spiel::State& state) {
     Node& node = nodes_[keyOf(state)];
     if (node.total_visits == kUnexpanded) {
         node.total_visits = 0;              // stepped out of the tree: expand
-        if (!uses_prior) return evaluator_->Evaluate(state);
-        // One evaluation scores the leaf and gives its prior.
-        ValueAndPrior vp = evaluateAndPrior(*evaluator_, state);
+        if (!uses_prior) return leafValue(state);
+        ValueAndPrior vp;
+        if (options_.playout_turns > 0) {
+            vp.prior = evaluator_->Prior(state);   // of the leaf: before it is played on
+            vp.value = leafValue(state);
+        } else {
+            // One evaluation scores the leaf and gives its prior.
+            vp = evaluateAndPrior(*evaluator_, state);
+        }
         if (static_cast<size_t>(player) < vp.value.size() &&
             std::isfinite(vp.value[static_cast<size_t>(player)]))
             node.value_hat = vp.value[static_cast<size_t>(player)];
@@ -686,7 +719,7 @@ std::vector<double> IsMctsSearch::simulate(::open_spiel::State& state) {
     }
     // Every legal action here was an empty friendly harm. Score the
     // position instead of playing one.
-    if (legal.empty()) return evaluator_->Evaluate(state);
+    if (legal.empty()) return leafValue(state);
 
     ::open_spiel::Action chosen = ::open_spiel::kInvalidAction;
     if (options_.policy == SelectionPolicy::Gumbel &&

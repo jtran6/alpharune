@@ -8,10 +8,10 @@
 ///   mcts:sims=N
 ///   ismcts:sims=N[,world=sampled|perfect][,det=uniform|weighted][,det_region=CODES]
 ///          [,select=uct|puct|gumbel][,c=X][,m=N][,c_visit=X][,c_scale=X]
-///          [,gscale=X][,nonroot=deterministic|puct]
+///          [,gscale=X][,nonroot=deterministic|puct][,playout=N]
 ///   alpha[:sims=N][,world=sampled|perfect][,det=uniform|weighted][,det_region=CODES]
 ///          [,select=uct|puct|gumbel][,c=X][,m=N][,c_visit=X][,c_scale=X]
-///          [,gscale=X][,nonroot=deterministic|puct][,model=PATH]
+///          [,gscale=X][,nonroot=deterministic|puct][,playout=N][,model=PATH]
 ///
 /// `det` chooses how a sampled world draws the opponent's unseen cards
 /// (agents/determinizer.h): `uniform` (the default) or `weighted`
@@ -37,8 +37,14 @@
 /// `model=PATH` is alpha-only: a V3 checkpoint used as the evaluator
 /// (LibTorch builds); a bad path is an error.
 ///
-/// `select` and the Gumbel keys are rejected for mcts (perfect-information
-/// OpenSpiel MCTS, untouched).
+/// `playout=N` (ismcts / alpha, default 0 = off, at most 4) plays a leaf on
+/// with ScriptedAgent until N turns have ended before scoring it
+/// (IsMctsSearchOptions::playout_turns). A simulation then costs more, so
+/// compare it with fewer sims. Rejected with model=: a checkpoint is trained
+/// to score the position itself.
+///
+/// `select`, `playout` and the Gumbel keys are rejected for mcts
+/// (perfect-information OpenSpiel MCTS, untouched).
 ///
 /// Parsing only; no agent is built here (the agents live outside
 /// riftbound_core), so tests link it from riftbound_core.
@@ -85,6 +91,9 @@ struct SearchAgentSpec {
     bool gumbel_scale_set = false;
     std::string gumbel_nonroot = "deterministic";  // deterministic | puct
     bool gumbel_nonroot_set = false;
+
+    /// IsMctsSearchOptions::playout_turns (0 = off). Not with model=.
+    int playout = 0;
 
     // alpha only: V3 checkpoint path (empty = heuristic evaluator).
     std::string model;
