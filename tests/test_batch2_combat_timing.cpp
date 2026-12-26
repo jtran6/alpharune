@@ -100,7 +100,9 @@ public:
     static bool isPriority(const std::vector<Intent>& legal) { return has(legal, IntentType::PassPriority); }
     static bool isFocus(const std::vector<Intent>& legal) { return has(legal, IntentType::PassFocus); }
     static bool isAssign(const std::vector<Intent>& legal) { return has(legal, IntentType::AssignCombatDamage); }
-    /// The option that plays `card` (any play intent), if offered.
+    /// The option that plays `card` (any play intent), if offered: a pointer
+    /// into `legal`, so a temporary list (which would leave it dangling) is refused.
+    static const Intent* playOf(const std::vector<Intent>&& legal, GameObjectId card) = delete;
     static const Intent* playOf(const std::vector<Intent>& legal, GameObjectId card) {
         for (const auto& i : legal)
             if (i.card == card && (i.type == IntentType::PlayCard || i.type == IntentType::PlayActionCard ||
