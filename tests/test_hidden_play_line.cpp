@@ -171,6 +171,8 @@ protected:
         s().battlefields[bf].controller = owner;
         return card;
     }
+    // Returns a pointer into `legal`: a temporary list would leave it dangling.
+    const Intent* findPlay(const std::vector<Intent>&& legal, GameObjectId card) = delete;
     const Intent* findPlay(const std::vector<Intent>& legal, GameObjectId card) {
         for (const auto& i : legal)
             if (i.card == card && (i.type == IntentType::PlayReaction ||
@@ -179,6 +181,8 @@ protected:
                 return &i;
         return nullptr;
     }
+    const Intent* findPlayNaming(const std::vector<Intent>&& legal, GameObjectId card,
+                                 GameObjectId target) = delete;
     const Intent* findPlayNaming(const std::vector<Intent>& legal, GameObjectId card,
                                  GameObjectId target) {
         for (const auto& i : legal)
@@ -268,7 +272,8 @@ TEST_F(HiddenPlayLineTest, FacedownPlayRunsOnPlayTheWayAHandPlayDoes) {
     auto sentry = hiddenEarlier(P1, kDeterminedSentry, 0);
     s().turn.turn_number = 2;
 
-    const Intent* play = findPlay(engine_->generateLegalActions(), sentry);
+    const auto legal = engine_->generateLegalActions();
+    const Intent* play = findPlay(legal, sentry);
     ASSERT_NE(play, nullptr);
     engine_->testHook_executeIntent(*play);
     settleLikeTheEngine(*engine_);
@@ -296,8 +301,8 @@ TEST_F(HiddenPlayLineTest, FacedownConsultThePastPaysTheVortexShowdownTax) {
     s().turn.turn_number = 2;
     onDeck(P1, kRecruit);
     onDeck(P1, kRecruit);
-    EXPECT_EQ(findPlay(engine_->generateLegalActions(), spell), nullptr)
-        << "no Power: the [A] increase is not offered";
+    const auto unpaid = engine_->generateLegalActions();
+    EXPECT_EQ(findPlay(unpaid, spell), nullptr) << "no Power: the [A] increase is not offered";
 
     auto power = rune(P1, Domain::Fury);
     const auto legal = engine_->generateLegalActions();
@@ -464,7 +469,8 @@ TEST_F(HiddenPlayLineTest, NotPlayableTheTurnItIsHidden) {
     auto crab = hiddenEarlier(P1, kScuttleCrab, 0);
     s().turn.oc_state = OpenClosedState::Closed;
     s().turn.priority_holder = P1;
-    EXPECT_EQ(findPlay(engine_->generateLegalActions(), crab), nullptr);
+    const auto legal = engine_->generateLegalActions();
+    EXPECT_EQ(findPlay(legal, crab), nullptr);
 }
 
 // With a [Hidden] card, a rune to recycle, and a battlefield, and nothing

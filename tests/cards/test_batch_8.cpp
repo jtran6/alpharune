@@ -78,11 +78,6 @@ public:
 
 class Batch8Test : public CardTestFixture {
 protected:
-    // The coverage lists are checked on the day before the Radiance bans, the
-    // day they were written for. TearDownTestSuite restores the UTC date.
-    static void SetUpTestSuite() { riftbound::setLegalityDate(20261122); }
-    static void TearDownTestSuite() { riftbound::setLegalityDate(0); }
-
     GameObject& o(GameObjectId id) { return state.getObject(id); }
     GameObjectId addGear(PlayerId owner, CardDefId def_id, int at_bf = -1) {
         auto id = state.createObject();
@@ -1451,7 +1446,10 @@ TEST_F(Batch8Test, C1_ADeckListPicksAPrintingByIdAndPrintsItBack) {
     std::filesystem::remove(path);
 }
 
-// The two coverage lists are legal decks.
+// The two coverage lists are legal decks under the Radiance ban list, the
+// list in effect (DeckLegalityTest checks every list in decks/ on the same
+// date). An explicit date, not the clock: a later ban list is a deliberate
+// change to this test, not a failure that appears on its own one morning.
 TEST_F(Batch8Test, C1_TheCoverageListsAreLegal) {
     const char* root = std::getenv("RIFTBOUND_ROOT");
     ASSERT_NE(root, nullptr);
@@ -1459,7 +1457,7 @@ TEST_F(Batch8Test, C1_TheCoverageListsAreLegal) {
     for (const char* name : {"yasuo_546.txt", "rell.txt"}) {
         const auto deck = DeckValidator::loadFromDeckList(
             std::string(root) + "/decks/" + name, card_db);
-        const auto result = validator.validate(deck);
+        const auto result = validator.validateOn(deck, CardDef::kRadianceBanListDate);
         std::string errors;
         for (const auto& e : result.errors) errors += "\n  " + e;
         EXPECT_TRUE(result.is_legal) << name << errors;

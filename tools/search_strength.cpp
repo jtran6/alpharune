@@ -6,6 +6,9 @@
 ///   search_strength --a alpha:sims=16,det=weighted,select=gumbel
 ///                   --b alpha:sims=16,det=weighted,select=puct --pairs 400 --seed 5001
 ///
+/// --decks P1,P2,... plays exactly those deck lists, in that order, instead of
+/// every list of --deck-dir (the pinned deck set of scripts/search_gate.py).
+///
 /// Agents: the same specs as the riftbound binary (agents/search_agent_spec.h),
 /// plus the aliases ismcts:N, mcts:N, and ismcts-perfect:N. random and
 /// random-player are also accepted.
@@ -185,6 +188,8 @@ const char* kUsage =
     "  --seed S              base seed (default 1)\n"
     "  --threads T           workers (default 3)\n"
     "  --deck-dir DIR        deck lists (default decks)\n"
+    "  --decks P1,P2,...     exactly these deck lists, in this order (not with\n"
+    "                        --deck-dir)\n"
     "  --game-mode MODE      match format (default BestOf1)\n";
 
 }  // namespace
@@ -192,7 +197,9 @@ const char* kUsage =
 int main(int argc, char** argv) {
     std::string a_spec = "ismcts:50", b_spec = "random", deck_dir = "decks";
     int games = 100, pairs = 0, threads = 3;
-    bool games_set = false, pairs_set = false, sprt_set = false, sprt_tuned = false;
+    bool games_set = false, pairs_set = false, deck_dir_set = false,
+         sprt_set = false, sprt_tuned = false;
+    std::vector<std::string> paths;
     SprtOptions sprt_options;
     uint64_t seed = 1;
     MatchFormat format = MatchFormat::BestOf1;
@@ -233,11 +240,23 @@ int main(int argc, char** argv) {
                 if (v < 0) throw std::invalid_argument("--seed must be >= 0");
                 seed = static_cast<uint64_t>(v);
             } else if (k == "--threads") threads = static_cast<int>(parseWholeNumber(k, next(), 0, kMaxCount));
-            else if (k == "--deck-dir") deck_dir = next();
+            else if (k == "--deck-dir") { deck_dir = next(); deck_dir_set = true; }
+            else if (k == "--decks") {
+                const std::string list = next();
+                for (std::size_t b = 0; b <= list.size();) {
+                    std::size_t e = list.find(',', b);
+                    if (e == std::string::npos) e = list.size();
+                    if (e == b) throw std::invalid_argument("--decks has an empty path");
+                    paths.push_back(list.substr(b, e - b));
+                    b = e + 1;
+                }
+            }
             else if (k == "--game-mode") format = matchFormatFromString(next());
             else if (k == "--help" || k == "-h") { std::printf("%s", kUsage); return 0; }
             else throw std::invalid_argument("unknown flag " + k);
         }
+        if (deck_dir_set && !paths.empty())
+            throw std::invalid_argument("--deck-dir and --decks cannot be used together");
         if (games_set && pairs_set)
             throw std::invalid_argument("--games and --pairs cannot be used together");
         if (pairs_set && pairs < 1) throw std::invalid_argument("--pairs must be >= 1");
@@ -263,12 +282,19 @@ int main(int argc, char** argv) {
     const int n_games = pairs_set ? 2 * pairs : games;
 
     const auto& cards = openspiel::sharedCards();
-    std::vector<std::string> paths;
-    for (const auto& e : std::filesystem::directory_iterator(deck_dir))
-        if (e.path().extension() == ".txt") paths.push_back(e.path().string());
-    std::sort(paths.begin(), paths.end());
+    if (paths.empty()) {
+        for (const auto& e : std::filesystem::directory_iterator(deck_dir))
+            if (e.path().extension() == ".txt") paths.push_back(e.path().string());
+        std::sort(paths.begin(), paths.end());
+    }
     std::vector<DeckSubmission> decks;
-    for (const auto& p : paths) decks.push_back(DeckValidator::loadFromDeckList(p, cards.db));
+    for (const auto& p : paths) {
+        if (!std::filesystem::is_regular_file(p)) {
+            std::cerr << "search_strength: no deck list " << p << "\n";
+            return 2;
+        }
+        decks.push_back(DeckValidator::loadFromDeckList(p, cards.db));
+    }
     if (decks.size() < 2) { std::cerr << "need two deck lists\n"; return 2; }
 
     std::mutex m;
