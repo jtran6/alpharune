@@ -201,11 +201,19 @@ public:
     /// `None` ends every such batch.
     void notifyDecisionMade(PlayerId decider = PlayerId::None);
 
-    /// Call on the engine thread for every ChainItemResolvedEvent: the
-    /// effect that showed the cards of the current reveal and look batches
-    /// is over (CR 425.1.a.3), so each is sent until its player's next
-    /// decision has been made, then dropped.
-    void notifyChainItemResolved();
+    /// Call on the engine thread for every ChainItemResolvedEvent, with its
+    /// `item`. A reveal or look lasts until the chain item that was resolving
+    /// as it showed the card has resolved (CR 425.1.a.3), so a batch whose
+    /// cards were all shown by items that have now resolved is sent until
+    /// its player's next decision has been made, then dropped. Cards shown
+    /// outside any resolution end with the next item that resolves, and
+    /// `kInvalidId` ends every batch's effects.
+    void notifyChainItemResolved(ChainItemId item = kInvalidId);
+
+    /// Call on the engine thread for every ChainItemFinalizedEvent: if the
+    /// item's source is public now, the chain frame keeps naming the item by
+    /// it after the source ceases to exist (`ChainSourceNames`).
+    void notifyChainItemFinalized(const ChainItemFinalizedEvent& e);
 
     /// Call on the engine thread for every CardRevealedEvent. A card of a
     /// hand revealed to a player who does not own it (Sabotage, Scuttle

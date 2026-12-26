@@ -34,6 +34,7 @@
 #include <boost/beast/websocket.hpp>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -1140,6 +1141,106 @@ TEST(PlayServerSeats, HotSeatFramesCarryOnlyWhatTheDecidingPlayerWasShown) {
     EXPECT_EQ(shownId(f, "looked_batch"), p1_asked ? shown.looked_by_p1 : shown.looked_by_p2);
 }
 
+namespace {
+
+/// Waits until both seats' games are under way and the engine is parked, as
+/// showCards does.
+void parkInMainGame(Client& probe) {
+    probe.send({{"type", "request_state"}});
+    const json f = probe.readUntil([](const json& m) {
+        return m["type"] == "decision" && m["zones"]["P1"]["main_deck_count"].get<int>() > 1 &&
+               m["zones"]["P2"]["main_deck_count"].get<int>() > 1;
+    });
+    ASSERT_FALSE(f.is_null());
+}
+
+}  // namespace
+
+// #81: a reveal lasts until the chain item that revealed it has resolved
+// (CR 425.1.a.3), not until any item resolves, such as an [Add] ability
+// resolved in the middle of it.
+TEST(PlayServerSeats, ARevealLastsUntilTheItemThatRevealedItHasResolved) {
+    SeatedGame game;
+    SeatClient p1;
+    ASSERT_TRUE(p1.join(game.port(), "P1")["ok"].get<bool>());
+    parkInMainGame(p1.c);
+    const ChainItemId revealer = ChainItemId::fromRaw(901);
+    int shown = -1;
+    {
+        std::lock_guard<std::mutex> lock(game.server->stateMutex());
+        GameState& st = game.engine.mutableState();
+        const GameObjectId h2 = st.player(PlayerId::Player2).main_deck.front();
+        ChainItem resolving;
+        resolving.id = revealer;
+        st.chain.resuming = resolving;
+        game.server->notifyCardRevealed(CardRevealedEvent{h2, st.getObject(h2).card_def_id,
+                                                          PlayerId::Player2, false,
+                                                          PlayerId::Player1, ZoneType::Hand});
+        st.chain.resuming.reset();
+        shown = static_cast<int>(h2.raw());
+    }
+    EXPECT_EQ(shownId(framesNow({&p1.c})[0], "revealed_hand"), shown);
+
+    game.server->notifyChainItemResolved(ChainItemId::fromRaw(902));
+    game.server->notifyDecisionMade(PlayerId::Player1);
+    EXPECT_EQ(shownId(framesNow({&p1.c})[0], "revealed_hand"), shown)
+        << "another item resolved, not the one that revealed it";
+
+    game.server->notifyChainItemResolved(revealer);
+    EXPECT_EQ(shownId(framesNow({&p1.c})[0], "revealed_hand"), shown)
+        << "sent until P1's next decision";
+    game.server->notifyDecisionMade(PlayerId::Player1);
+    EXPECT_FALSE(framesNow({&p1.c})[0].contains("revealed_hand"));
+}
+
+// #81: a chain item whose source was public when it was finalized is still
+// named, with its source, after the source ceases to exist (a legend Neeko
+// added, CR 107.4.d.2), to every seat.
+TEST(PlayServerSeats, AChainItemKeepsThePublicNameOfASourceThatCeasedToExist) {
+    SeatedGame game;
+    SeatClient p1, p2;
+    ASSERT_TRUE(p1.join(game.port(), "P1")["ok"].get<bool>());
+    ASSERT_TRUE(p2.join(game.port(), "P2")["ok"].get<bool>());
+    parkInMainGame(p1.c);
+    const ChainItemId item_id = ChainItemId::fromRaw(77);
+    GameObjectId extra;
+    std::string name;
+    {
+        std::lock_guard<std::mutex> lock(game.server->stateMutex());
+        GameState& st = game.engine.mutableState();
+        GameObject legend = st.getObject(st.player(PlayerId::Player1).legend_zone);
+        uint32_t top = 0;
+        for (const auto& [id, obj] : st.objects) top = std::max(top, id.raw());
+        extra = GameObjectId::fromRaw(top + 1);
+        legend.id = extra;
+        st.objects[extra] = legend;
+        name = cards().db.get(legend.card_def_id).name;
+        ChainItem item;
+        item.id = item_id;
+        item.status = ChainItemStatus::Finalized;
+        item.source = extra;
+        item.controller = PlayerId::Player1;
+        item.is_ability = true;
+        item.is_activated_ability = true;
+        st.chain.items.push_back(item);
+        game.server->notifyChainItemFinalized(ChainItemFinalizedEvent{item_id, extra,
+                                                                      PlayerId::Player1});
+        st.objects.erase(extra);
+    }
+    for (const json& f : framesNow({&p1.c, &p2.c})) {
+        ASSERT_FALSE(f.is_null());
+        const json* entry = nullptr;
+        for (const json& e : f["chain"])
+            if (e["id"] == static_cast<int>(item_id.raw())) entry = &e;
+        ASSERT_NE(entry, nullptr);
+        EXPECT_EQ((*entry)["name"], name);
+        EXPECT_EQ((*entry)["source"], static_cast<int>(extra.raw()));
+    }
+    std::lock_guard<std::mutex> lock(game.server->stateMutex());
+    std::erase_if(game.engine.mutableState().chain.items,
+                  [&](const ChainItem& item) { return item.id == item_id; });
+}
+
 // Should-fix 4: `looked_at` names only the run of top cards the seat knows,
 // never the rest of its deck.
 TEST(PlayServerZonesFrame, LookedAtStopsAtTheFirstTopCardTheSeatDoesNotKnow) {
@@ -1304,6 +1405,45 @@ TEST(PlayServerChainFrame, ListsTheChainBottomFirstWithOnlyWhatIsPublic) {
     ASSERT_EQ(once.size(), 2u);
     EXPECT_EQ(once[1]["id"], 2);
     EXPECT_EQ(once[1]["status"], "pending");
+}
+
+// #81: a source that no longer exists is named only from what was public
+// about it when its item was finalized, never from the item's card.
+TEST(PlayServerChainFrame, NamesAGoneSourceOnlyIfItWasPublic) {
+    GameState s = editorState();
+    GameObject legend{};
+    legend.id = GameObjectId::fromRaw(6);
+    legend.owner = legend.controller = PlayerId::Player1;
+    legend.zone = ZoneType::LegendZone;
+    legend.card_def_id = 598;
+    s.objects[legend.id] = legend;
+    s.objects[GameObjectId::fromRaw(5)].card_def_id = 427;
+    s.objects[GameObjectId::fromRaw(2)].card_def_id = 45;
+    EXPECT_EQ(publicObjectName(cards().db, s, legend.id), cards().db.get(598).name);
+    EXPECT_EQ(publicObjectName(cards().db, s, GameObjectId::fromRaw(5)), std::nullopt) << "a hand";
+    EXPECT_EQ(publicObjectName(cards().db, s, GameObjectId::fromRaw(2)), std::nullopt)
+        << "a facedown card";
+    EXPECT_EQ(publicObjectName(cards().db, s, GameObjectId::fromRaw(99)), std::nullopt);
+
+    ChainItem ability;
+    ability.id = ChainItemId::fromRaw(1);
+    ability.source = legend.id;
+    ability.card_def_id = 598;
+    ability.controller = PlayerId::Player1;
+    ability.is_ability = true;
+    s.chain.items = {ability};
+    ChainSourceNames gone;
+    gone[ability.id] = *publicObjectName(cards().db, s, legend.id);
+    s.objects.erase(legend.id);
+
+    for (bool p1 : {false, true}) {
+        const json chain = chainFrameJson(cards().db, s, p1, !p1, false, gone);
+        EXPECT_EQ(chain[0]["name"], cards().db.get(598).name);
+        EXPECT_EQ(chain[0]["source"], 6);
+    }
+    const json unknown = chainFrameJson(cards().db, s, true, false);
+    EXPECT_TRUE(unknown[0]["name"].is_null()) << "not from the item's card";
+    EXPECT_FALSE(unknown[0].contains("source"));
 }
 
 TEST(PlayServerPromptFrame, NamesTheKindTheChainItemAndTheAskingObject) {
