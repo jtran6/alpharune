@@ -1,0 +1,29 @@
+{
+  "_doc": "Search-strength gate (scripts/search_gate.py, docs/search-gate.md). Change baseline, seed, decks, pairs or margin only on purpose, in a PR that says why: the gate measures against this file.",
+  "baseline": "ismcts:sims=100,select=uct,c=2,world=sampled,det=uniform",
+  "candidate": "ismcts:sims=100",
+  "seed": 7601,
+  "pairs": 150,
+  "game_mode": "duel",
+  "margin": 0.03,
+  "reference": {
+    "spec": "ismcts:sims=100",
+    "score": 0.833,
+    "commit": "5960c8dc",
+    "pairs": 150,
+    "_doc": "Mean pair score of the default search against the baseline on these seeds and decks (250.0/300 games, paired 95% CI [0.794, 0.872]). Re-pin on purpose: docs/search-gate.md."
+  },
+  "max_incomplete_fraction": 0.05,
+  "decks": [
+    {"path": "decks/ahri.txt", "sha256": "bad8000b52a1a1adb1e97407c9fd14edd51f0073473a8d5b3d200ba43ec321c7"},
+    {"path": "decks/darius.txt", "sha256": "8013aa72c35c29d8dc03ec97b3dd8bf13227472d65468798d4f8d9960f342777"},
+    {"path": "decks/fiora.txt", "sha256": "ed5e6dec73fd6174363a3ed6fb7816d4341fea8d41ead26a275657413fed87e2"},
+    {"path": "decks/jayce.txt", "sha256": "e61f091c2759f99fc2e97ee78998cffa173d239a0bf074a36f40a4bf993d2c70"},
+    {"path": "decks/kaisa.txt", "sha256": "5ec639a6b04ae786d72520c4d293933ffc66daa3596c47317a29ebac7b00ada6"},
+    {"path": "decks/khazix.txt", "sha256": "f68e0dd9261b26d27304fc02e0ef8d3afc459c481f01dad8c4f543fe1793ae15"},
+    {"path": "decks/leona.txt", "sha256": "82e23bf0cec6facdd06326f794d6ebdd08febc0fc7752f5268597b8a1866d982"},
+    {"path": "decks/missfortune.txt", "sha256": "169724d818e2d327c286e6780208a81add79c96d5eeb84ad159ec5da76097990"},
+    {"path": "decks/viktor.txt", "sha256": "93a00259b72c6006d74cb92642294acc2395628699c4c1d9536858e606e10cbc"},
+    {"path": "decks/yi_rebuild.txt", "sha256": "f01048e27dfa72af9b750ff4c40578911743bb29b7576b3480d49602347ad9ee"}
+  ]
+}

@@ -1,0 +1,82 @@
+name: search-gate
+
+# Search-strength gate (docs/search-gate.md): the candidate search spec
+# against the pinned baseline of configs/search_gate.json, paired seeds.
+# On demand only: the default 150 pairs (300 games) is about 46 CPU-minutes
+# of game play (measured locally), so roughly 15-25 minutes on a 4-core
+# runner on top of the build: too long for every pull request.
+on:
+  workflow_dispatch:
+    inputs:
+      candidate:
+        description: Candidate agent spec (empty = the config's candidate)
+        required: false
+        default: ""
+      pairs:
+        description: Pairs to play (empty = the config's; fewer is not the gate)
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  BUILD_JOBS: "4"
+  CC: gcc-14
+  CXX: g++-14
+
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build gcc-14 g++-14 git ccache python3 \
+            libboost-all-dev nlohmann-json3-dev
+
+      - name: Restore ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'src/openspiel/CMakeLists.txt') }}-${{ github.sha }}
+          restore-keys: |
+            ccache-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'src/openspiel/CMakeLists.txt') }}-
+            ccache-${{ runner.os }}-
+
+      - name: Configure and build search_strength
+        run: |
+          ccache --max-size=2G
+          # Same configuration as the core workflow (PCH off, plain ccache).
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=gcc-14 \
+            -DCMAKE_CXX_COMPILER=g++-14 \
+            -DRIFTBOUND_BUILD_LIBTORCH=OFF \
+            -DRIFTBOUND_USE_PCH=OFF \
+            -DRIFTBOUND_BUILD_JOBS=${BUILD_JOBS} \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake --build build -j"${BUILD_JOBS}" --target search_strength
+
+      - name: Search gate
+        env:
+          CANDIDATE: ${{ inputs.candidate }}
+          PAIRS: ${{ inputs.pairs }}
+        run: |
+          set -euo pipefail
+          args=(--threads 4)
+          if [ -n "$CANDIDATE" ]; then args+=(--candidate "$CANDIDATE"); fi
+          if [ -n "$PAIRS" ]; then args+=(--pairs "$PAIRS"); fi
+          python3 scripts/search_gate.py "${args[@]}" --raw | tee search_gate.txt
+
+      - name: Upload gate report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: search-gate
+          path: search_gate.txt
+          if-no-files-found: ignore
