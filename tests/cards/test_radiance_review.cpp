@@ -780,6 +780,50 @@ TEST_F(RadianceReview, BattlePreparationsGrantsMightOnEachRepeat) {
     EXPECT_EQ(state.getObject(unit).current_might, state.getObject(unit).base_might + 4);
 }
 
+/// Rally for War with an enemy at each of two battlefields: `chosen` is
+/// picked, then in response the enemy at `emptied` goes home.
+class RallyForWarResponse : public RadianceReview {
+protected:
+    void rally(int chosen, int emptied) {
+        const GameObjectId enemy[2] = {addUnit(P2, kInvalidId, 6, 0), addUnit(P2, kInvalidId, 6, 1)};
+        auto spell = addToHand(P1, 1087);
+        ResponseThenChoose agent;
+        bool asked = false;
+        agent.pick = [&](const std::vector<Intent>& legal) {
+            for (const auto& i : legal)
+                if (i.chosen_value && *i.chosen_value == chosen) {
+                    asked = true;
+                    return i;
+                }
+            return legal.front();
+        };
+        agent.during_priority = [&](GameState& st) {
+            EXPECT_TRUE(asked) << "the battlefield is chosen before anyone can respond";
+            st.getObject(enemy[emptied]).zone = ZoneType::Base;
+            st.getObject(enemy[emptied]).location = BaseLocation{P2};
+        };
+        playThroughEngine(spell, &agent, std::nullopt, &agent);
+        ASSERT_TRUE(agent.responded);
+        for (const auto& [id, obj] : state.objects.onBoard())
+            for (int b : {0, 1})
+                if (obj.name == "Recruit" && obj.battlefieldId() == BattlefieldId::fromRaw(b))
+                    ++recruits[b];
+    }
+    int recruits[2] = {0, 0};
+};
+
+TEST_F(RallyForWarResponse, TheOtherBattlefieldEmptyingDoesNotMoveTheChoice) {
+    rally(/*chosen=*/1, /*emptied=*/0);
+    EXPECT_EQ(recruits[0], 0);
+    EXPECT_EQ(recruits[1], 3);
+}
+
+TEST_F(RallyForWarResponse, TheChosenBattlefieldEmptyingPlaysNothing) {
+    rally(/*chosen=*/0, /*emptied=*/0);   // CR 359.3.e.5: not at the other one either
+    EXPECT_EQ(recruits[0], 0);
+    EXPECT_EQ(recruits[1], 0);
+}
+
 TEST_F(RadianceReview, ScorchedEarthAsksForABattlefieldOnEachRepeat) {
     auto left = addUnit(P1, kInvalidId, 6, 0);
     auto right = addUnit(P2, kInvalidId, 6, 1);
